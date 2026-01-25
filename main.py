@@ -93,13 +93,13 @@ def wifi_connect(SSID,PW,_display):
             _display.draw_text(x_offset, y_offset, 'WiFi connected!', font,color565(0, 0, 255))
             #display.text('WiFi connected!', 0, 0, 1)
             #display.text(' SSID:%s' % SSID, 0, 10, 1)
-            _display.draw_text(x_offset, y_offset+1*24, f'SSID:{SSID}', font,color565(0, 0, 255))
+            _display.draw_text(x_offset, y_offset+1*24, f' SSID:{SSID}', font,color565(0, 0, 255))
             wlan_status = wlan.ifconfig()
 
-            _display.draw_text(x_offset, y_offset+2*24, f'IP:{wlan_status[0]}', font,color565(0, 0, 255))
-            _display.draw_text(x_offset, y_offset+3*24, f'MASK:{wlan_status[1]}', font,color565(0, 0, 255))
-            _display.draw_text(x_offset, y_offset+4*24, f'GW:{wlan_status[2]}', font,color565(0, 0, 255))
-            _display.draw_text(x_offset, y_offset+5*24, f'DNS:{wlan_status[3]}', font,color565(0, 0, 255))
+            _display.draw_text(x_offset, y_offset+2*24, f' IP:{wlan_status[0]}', font,color565(0, 0, 255))
+            _display.draw_text(x_offset, y_offset+3*24, f' MASK:{wlan_status[1]}', font,color565(0, 0, 255))
+            _display.draw_text(x_offset, y_offset+4*24, f' GW:{wlan_status[2]}', font,color565(0, 0, 255))
+            _display.draw_text(x_offset, y_offset+5*24, f' DNS:{wlan_status[3]}', font,color565(0, 0, 255))
 
             print('\nWiFi Connected!')
             print(f' SSID:{SSID}')
@@ -122,7 +122,19 @@ def wifi_connect(SSID,PW,_display):
     
     finally:
         return wlan
-    
+
+#*************
+def code_cheak(_received_txt):
+    try:
+        if type(_received_txt) == bytes:
+            print(f' Code:{_received_txt} Type:Bytes')
+            _received_str = _received_txt[:-1].decode('utf-8')
+    except Exception as e:
+        print(f'バーコード読込データチェック時に予期せぬエラーが発生しました: {e}')
+        _received_str = None
+    finally:
+        return _received_str
+
     
 #************* シリアル割込み処理（BarCodeに入力アリ） **************
 def show_received_message(uart):
@@ -135,16 +147,21 @@ def show_received_message(uart):
 #        display.text('BarCode Read', 0, 0, 1)
         display.draw_text(x_offset, y_offset, "BarCode Reader", font,color565(255, 255, 255))
         received_txt = uart.read()
-        if type(received_txt) == bytes:
-            print(f' Code:{received_txt} Type:Bytes')
-            received_str = received_txt[:-1].decode('utf-8')
-            print(f' Code:{received_str} len:{len(received_str)} Type:str')
-            display.draw_text(x_offset, y_offset+1*24, received_str, font,color565(255, 255, 255))
-            if int(received_str)>0:
-                display.draw_text(x_offset+20*10, y_offset+1*24, 'OK', font,color565(0, 0, 255))
-            else:
-                display.draw_text(x_offset+20*10, y_offset+1*24, 'NG', font,color565(255, 0, 0))
-        
+        received_str = code_cheak(received_txt)
+        if received_str == None:
+            raise ValueError('BarCode DATA Error!!!')
+        print(f' Code:{received_str} len:{len(received_str)} Type:str')
+        display.draw_text(x_offset, y_offset+1*24, received_str, font,color565(255, 255, 255))
+        if int(received_str)>0:
+            display.draw_text(x_offset+20*10, y_offset+1*24, 'OK', font,color565(0, 0, 255))
+        else:
+            display.draw_text(x_offset+20*10, y_offset+1*24, 'NG', font,color565(255, 0, 0))
+    except ValueError as e:
+        print(f'バーコードのデータに誤りがあります: {e}')
+#        client.close()
+        clinet = None
+        led_error.on()
+        return -1
     except Exception as e:
         print(f'バーコード読み込み時に予期せぬエラーが発生しました: {e}')
 #        client.close()
@@ -215,10 +232,9 @@ def show_received_message(uart):
         #04. Closing the connection : close()
         client.close()
         delta = time.ticks_diff(time.ticks_ms(), start) # 時差を計算
-#        display.text(f'SUCCESS!:{delta}ms', 0, 20, 1)	#一般的なバーコード
+#        display.text(f'SUCCESS!:{delta}ms', 0, 20, 1)  #一般的なバーコード
         display.draw_text(x_offset, y_offset+2*24, f'SUCCESS!:{delta}ms', font,color565(255, 255, 255))
         print(f'データベースへの記録に成功しました。処理時間: {delta}ms')
-
 
 #************************* Main ***************************   
 try:

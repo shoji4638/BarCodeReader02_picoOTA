@@ -230,9 +230,9 @@ try:
     led_db = Pin(21, Pin.OUT, value=0)  # LEDピンをOFF状態で定義
     
     spiMSP     = SPI(0, baudrate=51200000, sck=Pin(6), mosi=Pin(7))
-    display = Display(spiMSP, dc=Pin(15), cs=Pin(13), rst=Pin(14))
+    #display = Display(spiMSP, dc=Pin(15), cs=Pin(13), rst=Pin(14))
     #display = Display(spiMSP, dc=Pin(15), cs=Pin(13), rst=Pin(14), rotation=90)
-    #display = Display(spiMSP, dc=Pin(15), cs=Pin(13), rst=Pin(14), rotation=90, width=320, height=240)
+    display = Display(spiMSP, dc=Pin(15), cs=Pin(13), rst=Pin(14), rotation=90, width=320, height=240)
     font    = XglcdFont("fonts/Unispace12x24.c", 12, 24)
     r=255
     g=255

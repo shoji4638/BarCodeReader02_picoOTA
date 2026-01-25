@@ -270,9 +270,10 @@ try:
     display.draw_text(0, y_offset+5*24, f'On_Ver:{ota_updater.current_version}->OTA:', font,color565(r, g, b))
     ota_updater.download_and_install_update_if_available()
     if ota_updater.current_version == ota_updater.latest_version:
-        display.draw_text(170, y_offset+5*24, f'{ota_updater.latest_version}', font,color565(0, 0, 255))
+        display.draw_text(16*12, y_offset+5*24, f'{ota_updater.latest_version}', font,color565(0, 0, 255))
     else:
-        display.draw_text(170, y_offset+5*24, f'{ota_updater.latest_version}', font,color565(255, 0, 0))
+        display.draw_text(16*12, y_offset+5*24, f'{ota_updater.latest_version}', font,color565(255, 0, 0))
+    time.sleep(10)
         
 except Exception as e:
     print(f'OTA確認中に予期せぬエラーが発生しました: {e}')
@@ -313,15 +314,15 @@ while True:
             ssid_list = []
             for net in networks:
                 if SSID.encode() == net[0]:
-                    display.draw_text(0, 11*24, f'{SSID}', font,color565(r, g, b))
+                    display.draw_text(0, 9*24, f'{SSID}', font,color565(r, g, b))
                     if net[3] > -50:
-                        display.draw_text(0, 12*24, f'RSSI: {net[3]} dBm', font,color565(0, 255, 0))
+                        display.draw_text(12*14, 9*24, f'RSSI: {net[3]} dBm', font,color565(0, 255, 0))
                     elif net[3] > -60:
-                        display.draw_text(0, 12*24, f'RSSI: {net[3]} dBm', font,color565(0, 0, 255))
+                        display.draw_text(12*14, 9*24, f'RSSI: {net[3]} dBm', font,color565(0, 0, 255))
                     elif net[3] > -70:
-                        display.draw_text(0, 12*24, f'RSSI: {net[3]} dBm', font,color565(255, 255, 0))
+                        display.draw_text(12*14, 9*24, f'RSSI: {net[3]} dBm', font,color565(255, 255, 0))
                     else:
-                        display.draw_text(0, 12*24, f'RSSI: {net[3]} dBm', font,color565(255, 0, 0))
+                        display.draw_text(12*14, 9*24, f'RSSI: {net[3]} dBm', font,color565(255, 0, 0))
                     print(f'{SSID} RSSI: {net[3]}')
         else:
             print('\n******* WiFi connecting  ********')

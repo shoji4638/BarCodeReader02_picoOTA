@@ -143,19 +143,19 @@ def show_received_message(uart):
         led_code.on()
         print('\n00:********* BarCoder Read **********')
         display.clear() # 表示内容消去    
-        # 文字表示（"表示内容", x, y, 色）
-#        display.text('BarCode Read', 0, 0, 1)
+##        display.text('BarCode Read', 0, 0, 1)
         display.draw_text(x_offset, y_offset, "BarCode Reader", font,color565(255, 255, 255))
         received_txt = uart.read()
+#        received_txt = b'123456789'
         received_str = code_cheak(received_txt)
         if received_str == None:
             raise ValueError('BarCode DATA Error!!!')
         print(f' Code:{received_str} len:{len(received_str)} Type:str')
         display.draw_text(x_offset, y_offset+1*24, received_str, font,color565(255, 255, 255))
-        if int(received_str)>0:
-            display.draw_text(x_offset+20*10, y_offset+1*24, 'OK', font,color565(0, 0, 255))
-        else:
-            display.draw_text(x_offset+20*10, y_offset+1*24, 'NG', font,color565(255, 0, 0))
+#        if int(received_str)>0:
+#            display.draw_text(x_offset+20*10, y_offset+1*24, 'OK', font,color565(0, 0, 255))
+#        else:
+#            display.draw_text(x_offset+20*10, y_offset+1*24, 'NG', font,color565(255, 0, 0))
     except ValueError as e:
         print(f'バーコードのデータに誤りがあります: {e}')
 #        client.close()
@@ -213,8 +213,8 @@ def show_received_message(uart):
     try:    #03. Data　Yaritori : send(), recv()
     # サーバーへのメッセージ
         print('03:******* SEND to server ********')
-        print(' Send  :',received_str+'_3')
-        client.sendall(received_str+'_3')
+        print(' Send  :',received_str+'_0')
+        client.sendall(received_str+'_0')
         # サーバーからのメッセージを受信
         print(' Waiting Recive:',end='')
         data = client.recv(BUFSIZE)
@@ -239,11 +239,15 @@ def show_received_message(uart):
 #************************* Main ***************************   
 try:
     print('\n***INIT I/O SPI:LCD ILI9341 ***')
-    led = Pin("LED", Pin.OUT, value=0)  # LEDピンをOFF状態で定義
+    #Pin6:SCK Pin7:MOSI
+    #Pin8:T_DO Pin10:T_CLK Pin11:T_DIN Pin12:T_CS
+    #Pin13:CS Pin14:RST Pin15:LCD_DC
+    #Pin16:Tx Pin17:Rx
     led_error = Pin(20, Pin.OUT, value=0)  # LEDピンをOFF状態で定義
-    led_wifi = Pin(26, Pin.OUT, value=0)  # LEDピンをOFF状態で定義
-    led_code = Pin(22, Pin.OUT, value=0)  # LEDピンをOFF状態で定義
     led_db = Pin(21, Pin.OUT, value=0)  # LEDピンをOFF状態で定義
+    led_code = Pin(22, Pin.OUT, value=0)  # LEDピンをOFF状態で定義
+    led = Pin("LED", Pin.OUT, value=0)  # LEDピンをOFF状態で定義 Pin25
+    led_wifi = Pin(26, Pin.OUT, value=0)  # LEDピンをOFF状態で定義
     
     spiMSP     = SPI(0, baudrate=51200000, sck=Pin(6), mosi=Pin(7))
     #display = Display(spiMSP, dc=Pin(15), cs=Pin(13), rst=Pin(14))

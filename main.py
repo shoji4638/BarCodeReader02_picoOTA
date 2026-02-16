@@ -17,18 +17,18 @@ BUFSIZE = 4096
 FORMAT = 'utf-8'
 
 # ************** Read ssid_file *****************
-def read_ssid_file(ssid_file):
-    ssid_dic = {}
-    with open(ssid_file, 'r') as file:
+def read_csv_file(_csv_file):
+    _dic = {}
+    with open(_csv_file, 'r') as file:
         while True:
             content = file.readline()
             if content == '':
                 break
             content = content.strip()
             content = content.split(',')
-            ssid_dic[content[0].encode()] = content[1]
+            _dic[content[0].encode()] = content[1]
             
-    return ssid_dic
+    return _dic
 
 # ************** Scan Best WiFi *****************
 def scan_best_wifi(_SSID_LIST,_display):
@@ -237,7 +237,7 @@ def show_received_message(uart):
         print(f'データベースへの記録に成功しました。処理時間: {delta}ms')
 
 #******************** Init Set Up Start ***************************   
-#******************** Init Set Up Start ***************************   
+#******************** Init I/O / LCD ***************************   
 try:
     print('\n***INIT I/O SPI:LCD ILI9341 ***')
     #Pin6:SCK Pin7:MOSI
@@ -271,13 +271,13 @@ except Exception as e:
 try:
     print('\n*** OTA WiFi connect ***')
     led_wifi.on()
-    ssids_dic = read_ssid_file('ssid_list.txt')
+    ssids_dic = read_csv_file('ssid_list.txt')
 #    display.draw_text8x8(20, 70, "Read [ssid_list.txt]",color565(r, g, b))
     print('ssid_file:',ssids_dic)
 
     best_wifi_Status = scan_best_wifi(ssids_dic,display)
     SSID = best_wifi_Status[0].decode()
-    PASSWORD = ssids_dic[best_wifi_Status[0]]
+    PASSWORD = ssids_dic[best_wifi_Status[0]] 
     display.clear()
     display.draw_text(0, y_offset+1*24, 'Best　WiFi　SSID', font,color565(r, g, b))
     display.draw_text(x_offset, y_offset+2*24, f'{SSID}', font,color565(r, g, b))
@@ -309,7 +309,7 @@ try:
     wlan = wifi_connect(SSID,PASSWORD,display)
 
     display.clear()
-    display.draw_text(0, y_offset+1*24, 'Serial BarCodeReader', font,color565(r, g, b))
+    display.draw_text(0, y_offset+1*24, f'BarCodeReader Ver:{ota_updater.current_version}', font,color565(r, g, b))
     display.draw_text(0, y_offset+2*24, '  Init....', font,color565(r, g, b))
 
 #    uart0 = UART(0, baudrate=9600, tx=Pin(0), rx=Pin(1))	#OK
@@ -338,13 +338,13 @@ while True:
                 if SSID.encode() == net[0]:
                     display.draw_text(0, 9*24, f'{SSID}', font,color565(r, g, b))
                     if net[3] > -50:
-                        display.draw_text(12*14, 9*24, f'RSSI: {net[3]} dBm', font,color565(0, 255, 0))
+                        display.draw_text(12*19, 9*24, f'{net[3]} dBm', font,color565(0, 255, 0))
                     elif net[3] > -60:
-                        display.draw_text(12*14, 9*24, f'RSSI: {net[3]} dBm', font,color565(0, 0, 255))
+                        display.draw_text(12*19, 9*24, f'{net[3]} dBm', font,color565(0, 0, 255))
                     elif net[3] > -70:
-                        display.draw_text(12*14, 9*24, f'RSSI: {net[3]} dBm', font,color565(255, 255, 0))
+                        display.draw_text(12*19, 9*24, f'{net[3]} dBm', font,color565(255, 255, 0))
                     else:
-                        display.draw_text(12*14, 9*24, f'RSSI: {net[3]} dBm', font,color565(255, 0, 0))
+                        display.draw_text(12*19, 9*24, f'{net[3]} dBm', font,color565(255, 0, 0))
                     print(f'{SSID} RSSI: {net[3]}')
         else:
             print('\n******* WiFi connecting  ********')

@@ -30,7 +30,7 @@ def read_ssid_file(ssid_file):
             
     return ssid_dic
 
-
+# ************** Scan Best WiFi *****************
 def scan_best_wifi(_SSID_LIST,_display):
     try:
         print('\n****** Scan Best WiFi *********')
@@ -123,7 +123,7 @@ def wifi_connect(SSID,PW,_display):
     finally:
         return wlan
 
-#*************
+# ************** BarCODE Data Cheak *****************
 def code_cheak(_received_txt):
     try:
         if type(_received_txt) == bytes:
@@ -236,7 +236,8 @@ def show_received_message(uart):
         display.draw_text(x_offset, y_offset+2*24, f'SUCCESS!:{delta}ms', font,color565(255, 255, 255))
         print(f'データベースへの記録に成功しました。処理時間: {delta}ms')
 
-#************************* Main ***************************   
+#******************** Init Set Up Start ***************************   
+#******************** Init Set Up Start ***************************   
 try:
     print('\n***INIT I/O SPI:LCD ILI9341 ***')
     #Pin6:SCK Pin7:MOSI
@@ -266,6 +267,7 @@ except Exception as e:
     led_error.on()
     sys.exit(1)
     
+#******************** OTA ***************************       
 try:
     print('\n*** OTA WiFi connect ***')
     led_wifi.on()
@@ -300,7 +302,7 @@ except Exception as e:
     led_error.on()
     sys.exit(1)
 
-#*************** WiFi connect/Serial Start *********************
+#*************** WiFi connect/Serial (irq) Start *********************
 try:
     print('\n*** WiFi connect ***')
     led_wifi.on()
@@ -325,7 +327,7 @@ except Exception as e:
     sys.exit(1)
 
 
-
+#******************** Main Loop ***************************   
 while True:
     try:
         if wlan.status() == 3: #WiFi接続中

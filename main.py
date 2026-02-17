@@ -128,18 +128,36 @@ def code_cheak(_received_txt):
     try:
         if type(_received_txt) == bytes:
             print(f' Code:{_received_txt} Type:Bytes')
-            _received_str = _received_txt[:-1].decode('utf-8')
+            _received_str = _received_txt[:-1].decode('utf-8')	#最後の\rを削除
+            if _received_str.startswith('Set_PROCESS'):			#先頭から「Set_PROCESS」
+                print(f'  CMD:[Set_PROCESS]:{_received_str}')
+                config_rewrite(_received_str)
     except Exception as e:
         print(f'バーコード読込データチェック時に予期せぬエラーが発生しました: {e}')
         _received_str = None
     finally:
         return _received_str
 
+#**************** Config file reflesh ****************
+def config_rewrite(_process_no):
+    try:
+        f = open('config.txt',  'w')
+        # 内容を書き込みます
+        # Set_PROCESS_XX{_process_no[12-13]} -> process_code,XX 
+        f.write(f'process_code,{_process_no[12:14]}\n')
+        # 書き込み完了後にファイルをクローズします。 
+        f.close()
+
+    except Exception as e:
+        print(f'CMD:[Set_PROCESS]の処理中にエラーが発生しました: {e}')
+    
     
 #************* シリアル割込み処理（BarCodeに入力アリ） **************
 def show_received_message(uart):
     start = time.ticks_ms() # ミリ秒カウンター値を取得
     try:
+        print('config_dic',config_dic[b'process_code'])
+        
         led_code.on()
         print('\n00:********* BarCoder Read **********')
         display.clear() # 表示内容消去    
@@ -151,7 +169,7 @@ def show_received_message(uart):
         if received_str == None:
             raise ValueError('BarCode DATA Error!!!')
         print(f' Code:{received_str} len:{len(received_str)} Type:str')
-        display.draw_text(x_offset, y_offset+1*24, received_str, font,color565(255, 255, 255))
+        display.draw_text(x_offset, y_offset+1*24, received_str+'_'+config_dic[b'process_code'], font,color565(255, 255, 255))
 #        if int(received_str)>0:
 #            display.draw_text(x_offset+20*10, y_offset+1*24, 'OK', font,color565(0, 0, 255))
 #        else:
@@ -213,8 +231,9 @@ def show_received_message(uart):
     try:    #03. Data　Yaritori : send(), recv()
     # サーバーへのメッセージ
         print('03:******* SEND to server ********')
-        print(' Send  :',received_str+'_0')
-        client.sendall(received_str+'_0')
+#        print(' Send  :',received_str+'_0')
+        print(' Send  :',received_str+'_'+config_dic[b'process_code'])
+        client.sendall(received_str+'_'+config_dic[b'process_code'])
         # サーバーからのメッセージを受信
         print(' Waiting Recive:',end='')
         data = client.recv(BUFSIZE)
@@ -262,6 +281,9 @@ try:
     display.draw_text(x_offset, y_offset, "BarCode Reader", font,color565(r, g, b))
     display.draw_text(x_offset, y_offset+1*24, " WiFi Scan.....", font,color565(r, g, b))
 
+    config_dic = read_csv_file('config.txt')
+    print('config_file:',config_dic)
+
 except Exception as e:
     print(f'起動初期化中に予期せぬエラーが発生しました: {e}')
     led_error.on()
@@ -296,7 +318,7 @@ try:
     else:
         display.draw_text(16*12, y_offset+5*24, f'{ota_updater.latest_version}', font,color565(255, 0, 0))
     time.sleep(10)
-        
+
 except Exception as e:
     print(f'OTA確認中に予期せぬエラーが発生しました: {e}')
     led_error.on()

@@ -4,6 +4,10 @@
 |---|---|
 | 対象 | `mysql_gateway.py`（TCPサーバー本体）, `copy_order_dennou2mysql.py`（Oracle→MariaDB 連携関数群） |
 | 目的 | コードリーダー（Pico 2 W）との通信仕様の確定と、Arduino版移行に伴うサーバー側の変更点の整理 |
+| 管理リポジトリ | `shoji4638/kadoma_seisan`（`work/mysql_gateway.py`, `work/copy_order_dennou2mysql.py`） |
+| 実施状況 | **5.2 の 1〜5 を `barcode_v2` ブランチ（mysql_gateway.py v1.04 / copy_order_dennou2mysql.py v1.01）で実施済み**。変更履歴は同リポジトリの `_version.php`、詳細は `work/mysql_gateway_引継ぎ.md` |
+
+> 注意: 本書の1〜4章は、いただいた `main` ブランチ版の解析。`kansou` ブランチ（v1.03）ではさらに、二重入力の無視（D-1）・取出の照合（工程5）・ロットまとめ・`#ORDER:` の受注取込が追加されている。改修はその `kansou` を土台にした。
 | 作成日 | 2026-12-08 |
 
 ---
@@ -129,5 +133,5 @@ sequenceDiagram
 3. Oracle の SQL を `WHERE 製番 = :seiban` のバインド変数に変える（S3）
 4. `insert_and_fetch` の戻り値で `E1`、Oracle の結果が `-1` か0件のとき `E2` を返す（S4）
 5. `init_oracle_client()` は起動時に1回だけ呼ぶ（S6）
-6. LF までまとめて受信する（`makefile().readline()` 等）（S8）
-7. サーバーのプログラムもこのリポジトリ（例: `server/`）で管理することを推奨。**設定ファイルのパスワードは含めない**
+6. LF までまとめて受信する（S8）→ **見送り**。MicroPython 版のリーダーと `#ORDER:`（PHP）は LF を付けないため、LF を待つと時間切れまで待ってしまう。データが短いので、1回の recv で足りている
+7. ~~このリポジトリで管理~~ → サーバーは `kadoma_seisan` で管理されている（実施済み）

@@ -15,12 +15,13 @@
 
 | No | 項目 | 決定 |
 |---|---|---|
-| 1 | サーバー | `mysql_gateway.py` が受信している。サーバー側も変更してよい → 通信の取り決め v2（6章） |
+| 1 | サーバー | `mysql_gateway.py` が受信している。サーバー側も変更してよい → 通信の取り決め v2（6章）。**改修は `shoji4638/kadoma_seisan` の `barcode_v2` ブランチ（v1.04）で実施済み** |
 | 2 | `Set_PROCESS` 等の設定コード | **サーバーへは送らない**。端末の中だけで処理する |
 | 3 | OTA | 続ける。`.bin` は **GitHub Releases** に置く |
 | 4 | LCD の文字 | こだわらない（見やすさを優先） |
 | 5 | 設定 | Wi-Fi（SSID/PASS）とサーバーの IP/ポートを**FS 上の設定ファイル**に置き、変更できるようにする |
-| 6 | 追加機能 | **Bluetooth キーボード機能**（9章） |
+| 6 | 追加機能 | **Bluetooth キーボード機能**（10章）。近くの PC にキーボードとして接続し、**サーバーへの送信が終わったらブラウザを更新する（F5 または Ctrl+R）** |
+| 7 | サーバーのプログラム | 別リポジトリ `shoji4638/kadoma_seisan` で管理（`work/mysql_gateway.py`） |
 
 ---
 
@@ -29,7 +30,7 @@
 ```
                          ┌──────── Wi-Fi / TCP ────────▶ mysql_gateway (サーバー)
 [バーコード/QRリーダー] ─UART─▶ [Pico 2 W] ┤
-                         └──────── Bluetooth HID ─────▶ PC / タブレット（キーボード入力）
+                         └──────── Bluetooth HID ─────▶ ライン脇の PC（ブラウザ更新 F5 / Ctrl+R）
                                │
                                ├─ ILI9341 LCD 320x240（状態表示）
                                ├─ 状態LED x4 + 基板LED
@@ -37,15 +38,11 @@
                                └─ USB シリアル（設定コンソール / ログ）
 ```
 
-### 動作モード（設定 `mode`）
+### Bluetooth の役割
 
-| mode | Wi-Fi 送信 | BT キーボード | 用途 |
-|---|---|---|---|
-| `wifi`（既定） | ○ | × | 現行と同じ。サーバーに登録する |
-| `bt` | × | ○ | PC やタブレットのアプリに直接入力する（サーバーなし） |
-| `both` | ○ | ○ | サーバーに登録しつつ、手元の PC にも入力する |
-
-※ `bt` モードでも Wi-Fi が設定されていれば、起動時の OTA 確認だけは Wi-Fi で行う（`ota_enable=1` のとき）。
+Wi-Fi でのサーバー送信は常に行う。Bluetooth（`bt_enable=1`）は、ライン脇の PC に
+**キーボードとして接続し、サーバーの登録が終わったらブラウザの更新キー（F5 / Ctrl+R）を送る**ためだけに使う。
+PC のブラウザで開いている画面（乾燥炉履歴 `line_detail.php` など。自動更新は5分ごと）に、読んだ結果がすぐ出る。
 
 ---
 
@@ -107,24 +104,23 @@
 ```ini
 # BarCodeReader02 設定ファイル  (# から行末はコメント)
 process_code=42            # 工程+ライン 2桁 (例: 1X=受入, 4X=コーター)
-mode=wifi                  # wifi | bt | both
 server_host=10.16.1.41     # サーバー IP またはホスト名
 server_port=12345
 connect_timeout_ms=3000    # TCP 接続のタイムアウト
 reply_timeout_ms=15000     # 応答待ち（製番は Oracle 問合せがあるため長めにする）
+bt_enable=1                # 1: BT キーボードで PC のブラウザを更新する / 0: 使わない
 bt_type=ble                # ble | classic
 bt_name=BCR02-42           # BT デバイス名（空なら BCR02-<MAC下4桁>）
-bt_layout=jis              # jis | us  ホスト側のキーボード配列
-bt_suffix=enter            # enter | tab | none  入力後に送るキー
-bt_append_process=0        # 1: BT 入力にも _<process_code> を付ける
-bt_key_delay_ms=8          # キー入力の間隔
+bt_refresh_key=f5          # f5 | ctrl_r   ブラウザ更新に送るキー
+bt_refresh_on=ok           # ok: 返信が 8/9/E2（登録できた）ときだけ / always: 返信があれば毎回
+bt_refresh_delay_ms=0      # 返信を受けてから更新キーを送るまでの待ち時間
 ota_enable=1
 ota_url=https://github.com/shoji4638/BarCodeReader02_picoOTA/releases/latest/download/
 setting_code_enable=1      # 0: 設定バーコードを受け付けない（いたずら対策）
 ```
 
 - 知らないキーは無視し、警告をログに出す
-- 値の検証: `process_code` は数字2桁、`server_port` は 1〜65535、`mode` などは列挙値のどれか。不正な値は既定値に戻して警告を出す
+- 値の検証: `process_code` は数字2桁、`server_port` は 1〜65535、`bt_type` などは列挙値のどれか。不正な値は既定値に戻して警告を出す
 
 ### 4.2 `/wifi.txt`（現行の `ssid_list.txt` と同じ形式）
 
@@ -146,12 +142,14 @@ FS 上のファイルは次の3通りで書き換えられる。どれで変更�
 
 ### 5.1 設定バーコード / QR コード（現場での変更）
 
-読み取ったデータの先頭が `Set_` または `WIFI:` のときは設定コードとして扱い、**サーバーにも BT にも送らない**。
+読み取ったデータの先頭が `Set_` または `WIFI:` のときは設定コードとして扱い、**サーバーへは送らず、ブラウザ更新もしない**。
 
 | コード | 動作 | 例 |
 |---|---|---|
 | `Set_PROCESS_XX` | 工程コードを変更（現行と互換） | `Set_PROCESS_42` |
-| `Set_MODE_WIFI` / `_BT` / `_BOTH` | 動作モードを変更 | |
+| `Set_BT_ON` / `Set_BT_OFF` | BT のブラウザ更新を使う／使わない | |
+| `Set_BT_KEY_F5` / `Set_BT_KEY_CTRLR` | 更新に送るキーを変更 | |
+| `Set_BT_TEST` | 今すぐ更新キーを1回送る（ペアリングの確認用） | |
 | `Set_SERVER_<ip>_<port>` | サーバーを変更 | `Set_SERVER_10.16.1.41_12345` |
 | `WIFI:S:<ssid>;T:WPA;P:<pass>;;` | Wi-Fi を追加（同じ SSID があれば上書き） | スマホの「Wi-Fi共有QR」と同じ標準形式。`\;` `\,` `\:` `\\` のエスケープに対応 |
 | `Set_WIFI_CLEAR` | Wi-Fi 設定をすべて削除 | |
@@ -193,14 +191,14 @@ FS 上のファイルは次の3通りで書き換えられる。どれで変更�
 
 ### 応答と表示
 
-| 結果 | 表示（結果欄） | LED |
-|---|---|---|
-| `8` | 緑「OK 製番 (xxx ms)」 | — |
-| `9` | 緑「OK (xxx ms)」 | — |
-| `E2` | 黄「受注データなし」 | — |
-| `E1` / `E9` / その他 | 赤「NG サーバー応答 Ex」 | ERROR 点灯 3秒 |
-| 接続失敗 | 赤「NG 接続できません」 | ERROR 点灯 3秒 |
-| 応答なし | 赤「NG 応答なし」 | ERROR 点灯 3秒 |
+| 結果 | 表示（結果欄） | LED | BT ブラウザ更新 |
+|---|---|---|---|
+| `8` | 緑「OK SEIBAN (xxx ms)」 | — | する |
+| `9` | 緑「OK (xxx ms)」 | — | する |
+| `E2` | 黄「NO ORDER」（登録は済み） | — | する |
+| `E1` / `E9` / その他 | 赤「NG SERVER Ex」 | ERROR 点灯 3秒 | `bt_refresh_on=always` のときだけ |
+| 接続失敗 | 赤「NG CONNECT」 | ERROR 点灯 3秒 | しない |
+| 応答なし | 赤「NG NO REPLY」 | ERROR 点灯 3秒 | しない |
 
 - **失敗しても止まらない**（現行の `sys.exit` は廃止）。次の読取をそのまま受け付ける
 - 再送はしない（サーバー側で受信時刻を記録しているため、後から送ると時刻がずれる）。作業者に再読取してもらう
@@ -221,7 +219,7 @@ BarCodeReader02/
 ├── Console.{h,cpp}       … USB シリアルコンソール
 ├── NetManager.{h,cpp}    … 最良 AP の選択・接続・再接続・RSSI
 ├── Sender.{h,cpp}        … TCP 送受信（v2 の取り決め）
-├── BtKeyboard.{h,cpp}    … BLE/Classic HID、JIS/US 配列の変換
+├── BtKeyboard.{h,cpp}    … BLE/Classic HID、ブラウザ更新キー（F5 / Ctrl+R）の送出
 ├── Scanner.{h,cpp}       … Serial1 の受信・行への切出し・読取待ち行列
 ├── Ui.{h,cpp}            … LCD の画面構成
 ├── Leds.{h,cpp}          … LED（点滅は millis() で管理し、処理を止めない）
@@ -250,8 +248,8 @@ stateDiagram-v2
 1. **受信**: Serial1 から1文字ずつ読み、`CR` か `LF` で1件とする。区切りが来なくても**受信が 50ms 途切れたら**1件とする（リーダー側の設定違いに備える）。前後の空白・制御文字を除き、最大 128 文字
 2. **振り分け**: 先頭が `Set_` か `WIFI:` なら設定コードとして処理（5.1）して終わる
 3. **表示**: 読み取ったコードを大きく表示し、LED_CODE を点灯
-4. **BT 入力**（mode が `bt`/`both`）: コード（`bt_append_process=1` なら `_<process_code>` 付き）と `bt_suffix` のキーを送る。BT が未接続なら黄「BT未接続」と表示して飛ばす
-5. **サーバー送信**（mode が `wifi`/`both`）: 6章の手順
+4. **サーバー送信**: 6章の手順で送り、返信を待つ
+5. **ブラウザ更新**（`bt_enable=1`）: 返信が `bt_refresh_on` の条件に合えば、`bt_refresh_delay_ms` 待ってから更新キーを送る。BT が未接続なら黄「BT OFF」を表示して飛ばす（サーバーへの登録には影響しない）
 6. 結果を表示し、LED を戻す
 7. 処理中に次の読取があれば、最大 8 件まで待ち行列に入れて順に処理する
 
@@ -290,7 +288,7 @@ stateDiagram-v2
 
 | LED | 消灯 | 点灯 | 点滅 |
 |---|---|---|---|
-| LED_WIFI (GP26) | 未設定 / bt モード | 接続済み | 接続中・再接続中（2Hz） |
+| LED_WIFI (GP26) | Wi-Fi 未設定 | 接続済み | 接続中・再接続中（2Hz） |
 | LED_CODE (GP22) | 待機 | 読取処理中 | — |
 | LED_NET (GP21) | 待機 | サーバーと通信中 | — |
 | LED_ERROR (GP20) | 正常 | エラー（3秒） | OTA 失敗・設定ファイル異常（1Hz, 10秒） |
@@ -298,46 +296,58 @@ stateDiagram-v2
 
 ---
 
-## 10. Bluetooth キーボード機能
+## 10. Bluetooth キーボード機能（ブラウザ更新）
 
 ### 10.1 概要
 
-Pico 2 W（CYW43439）を **Bluetooth の HID キーボード**として PC やタブレットとペアリングし、読み取ったバーコードを**キー入力として送る**。受け側は Excel・Web フォーム・業務アプリなど、キーボード入力を受け付けるものなら何でもよい（専用ドライバは不要）。
+Pico 2 W（CYW43439）を **Bluetooth の HID キーボード**としてライン脇の PC とペアリングする。
+バーコードを読んでサーバーの登録が終わったら（返信を受けたら）、**F5（または Ctrl+R）を1回送り**、
+PC のブラウザで開いている画面を再読込して、読んだ結果をすぐ表示させる。
+PC 側に専用のソフトやドライバは要らない（普通の Bluetooth キーボードとして認識される）。
+
+```mermaid
+sequenceDiagram
+    participant R as リーダー
+    participant P as Pico 2 W
+    participant G as mysql_gateway
+    participant PC as ライン脇の PC（ブラウザ）
+    R->>P: 10398538_0
+    P->>G: 10398538_0_42 + LF
+    G-->>P: 8（task_file 登録済み）
+    P->>PC: [BT] F5 押す → 離す
+    PC->>PC: 再読込（line_detail.php に今の読込が出る）
+```
 
 ### 10.2 仕様
 
 | 項目 | 仕様 |
 |---|---|
 | 方式 | `bt_type=ble`（BLE HID, 既定）/ `classic`（Bluetooth Classic HID） |
-| 対応ホスト | BLE: Windows 10/11, iPadOS/iOS, Android, macOS。Classic: 古い PC など BLE HID を使えない機器 |
-| デバイス名 | `bt_name`（既定 `BCR02-<MAC下4桁>`） |
-| ペアリング | 起動すると接続待ちになる。ホスト側の Bluetooth 設定からデバイス名を選んで接続する。ペアリング情報は保存され、次回からは自動で再接続する |
+| 対応する PC | BLE: Windows 10/11, macOS, Linux。Classic: BLE HID を使えない古い PC |
+| デバイス名 | `bt_name`（既定 `BCR02-<MAC下4桁>`）。ラインごとに変えると、PC の Bluetooth 設定で見分けやすい |
+| ペアリング | 起動すると接続待ちになる。PC の「Bluetooth とデバイス → デバイスの追加」でデバイス名を選ぶ。ペアリング情報は保存され、次回から自動で再接続する |
 | ペアリング解除 | `Set_BT_UNPAIR` またはコンソールで `bt unpair` |
-| 入力内容 | コード（`bt_append_process=1` なら `_<process_code>` 付き）+ `bt_suffix`（Enter / Tab / なし） |
-| 入力できる文字 | ASCII 0x20〜0x7E。それ以外の文字（漢字など）は入力せず、画面に警告を出す |
-| 入力速度 | 1文字ごとに `bt_key_delay_ms`（既定 8ms）の間隔を空ける（取りこぼすホスト向け） |
-| Wi-Fi との同時使用 | CYW43439 は Wi-Fi と BT の同時動作に対応している（`both` モード） |
+| 送るキー | `bt_refresh_key=f5`（既定）: F5（HID キーコード 0x3E）/ `ctrl_r`: 左 Ctrl（修飾 0x01）+ R（0x15） |
+| 押す時間 | 押す → 30ms → 離す（取りこぼし防止） |
+| 送る条件 | `bt_refresh_on=ok`（既定）: 返信が 8/9/E2（登録できた）とき / `always`: 返信があれば毎回 |
+| 状態表示 | ステータス行に BT●（接続中）/ BT○（接続待ち）、基板 LED（点灯＝接続中、1Hz 点滅＝接続待ち） |
+| Wi-Fi との同時使用 | CYW43439 は Wi-Fi と BT の同時動作に対応（アンテナは共有するが、1件数十バイトなので影響はない） |
 
-### 10.3 キーボード配列（重要）
+- F5 も Ctrl+R も、**キーボード配列（JIS / US）に関係なく同じキーコード**なので、配列の変換は要らない（前版の JIS 変換表の案は削除）
+- F5 は、ノート PC の Fn キーの設定に関係なく F5 として届く（HID で F5 のキーコードを直接送るため）
 
-HID キーボードが送るのは「文字」ではなく「キーの位置（キーコード）」なので、**ホスト側の配列設定によって記号が変わる**。
+### 10.3 運用上の注意
 
-| 文字 | US 配列での押し方 | JIS 配列での押し方 |
-|---|---|---|
-| `_` | Shift + `-` | Shift + `ろ` (キーコード 0x87) |
-| `@` | Shift + `2` | `@` (0x2F) |
-| `:` | Shift + `;` | `:` (0x34) |
-| `"` | Shift + `'` | Shift + `2` |
+- キー入力は**その時点で手前にある（フォーカスのある）ウィンドウ**に届く。ブラウザを全画面（F11）またはキオスクモードで開き、ほかのアプリを手前に出さない運用にする
+  - Windows の例: `msedge --kiosk "http://<サーバー>/line_detail.php?line=42" --edge-kiosk-type=fullscreen`
+- 1台の PC に1台のリーダーをペアリングする（BLE HID は1対1で接続）
+- F5 で再読込すると、入力中のフォーム（メモ欄など）の内容は消える。入力欄を使う画面を開いておく PC では `bt_enable=0` にする
+- 試験: `Set_BT_TEST` を読むと更新キーを1回送る。PC のブラウザが再読込されれば OK
 
-- 製番に `_` が含まれるため、**日本語環境の PC（JIS 配列）向けに `bt_layout=jis` を既定にする**
-- arduino-pico の標準の配列テーブルには JIS がないため、**ASCII→JIS キーコードの変換表を自作し**、HID レポートを直接送る（`BtKeyboard.cpp`）
-- 試験用コード: `Set_BT_TEST`（`!"#$%&'()=~|-^\@[;:],./_` と英数字を入力し、ホスト側の配列と合っているか確認する）
+### 10.4 将来の拡張（v1.0 では行わない）
 
-### 10.4 制約・注意
-
-- BLE HID は1台のホストとだけ接続する
-- iPad では、BT キーボードを接続するとソフトウェアキーボードが出なくなる（iPadOS の仕様）
-- Wi-Fi と BT を同時に使うとアンテナを共有するため、Wi-Fi の通信速度がやや落ちる（1件数十バイトなので実用上の影響はない）
+- 画面（PHP/JS）がサーバーの新しい読込を検知して自分で再読込すれば、BT は不要になる
+  （乾燥炉履歴はすでに `scan_alert.js` で通知をポーリングしているので、その仕組みを使える）。BT の更新と併用してもよい
 
 ---
 
@@ -408,8 +418,8 @@ sequenceDiagram
 | 3 | Wi-Fi（最良 AP の選択・再接続・RSSI 表示） | AP の電源を落として再接続を確認 |
 | 4 | Serial1 の受信・設定コード | `Set_PROCESS_42` と `WIFI:` の QR を読む |
 | 5 | TCP 送信（v2 の取り決め）＋ 現行サーバーとの接続試験 | task_file に登録される |
-| 6 | サーバー改修（スレッド化・応答コード・バインド変数） | 複数台を同時に読んでも詰まらない |
-| 7 | BT キーボード（BLE / JIS） | Windows のメモ帳に `10398538_0` と正しく入力される |
+| 6 | サーバー改修（スレッド化・応答コード・バインド変数）→ **kadoma_seisan `barcode_v2` で実装済み（DB は偽物で試験済み）** | 本番 DB で、複数台を同時に読んでも詰まらない |
+| 7 | BT キーボード（BLE, F5 / Ctrl+R） | 読込のたびに PC のブラウザが再読込される |
 | 8 | OTA（Releases） | v1000 → v1001 に自動で更新される |
 | 9 | ウォッチドッグ・連続運転試験 | 24時間の連続運転 |
 
@@ -417,6 +427,5 @@ sequenceDiagram
 
 ## 14. 未決事項
 
-1. BT 入力を Enter で終えるか Tab で終えるか（既定は Enter。受け側のアプリによる）
-2. BT モードで、どの PC・アプリに入力するか（入力先によって配列や suffix の既定値を決める）
-3. サーバー（mysql_gateway.py）をこのリポジトリで管理するか（`server/` に置くことを推奨）
+1. ブラウザ更新を受ける PC と画面（ラインごとに `line_detail.php?line=4X` でよいか）
+2. kadoma_seisan の `barcode_v2` を `kansou` にマージする時期（もう一方の Claude Code セッションと調整）

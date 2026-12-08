@@ -233,50 +233,7 @@ sequenceDiagram
 
 ---
 
-## 9. Arduino IDE (C/C++) 移植方針（案）
+## 9. Arduino IDE (C/C++) 移植
 
-### 9.1 開発環境
-
-| 項目 | 選定 |
-|---|---|
-| ボードパッケージ | **arduino-pico**（Earle F. Philhower 版）→ ボード「Raspberry Pi Pico 2W」 |
-| Wi-Fi | `WiFi.h`（CYW43）、`WiFiMulti` で複数SSID＋RSSI最大選択も可 |
-| TCP | `WiFiClient` |
-| LCD | `Adafruit_ILI9341` + `Adafruit_GFX`（または TFT_eSPI）。Unispace12x24 は GFX フォントへ変換 or 内蔵フォント size2 |
-| ファイル | `LittleFS`（`ssid_list.txt`, `config.txt` を継承） |
-| UART | `Serial1`（UART0）を `setTX(16)/setRX(17)` で割当、9600bps |
-| OTA | `HTTPUpdate`（arduino-pico 内蔵）で **`.bin` ファームウェア** を取得し Flash 更新。`version.json` 比較方式は継承 |
-
-### 9.2 構造変更点
-
-| 現行(MicroPython) | 移植後(Arduino) |
-|---|---|
-| UART IRQ 内で全処理（表示・通信） | `loop()` で `Serial1` をポーリング、CR/LF を区切りとして1行受信 → 状態機械で処理（割込み内で重い処理をしない） |
-| `main.py` テキストを OTA | コンパイル済み `firmware.bin` を OTA（GitHub Releases or raw）。HTTPS 証明書扱いを要検討 |
-| `sys.exit` で停止 | エラー表示＋リトライ／ウォッチドッグ (`rp2040.wdt_begin`) で自己回復 |
-| 定期 `wlan.scan()` | `WiFi.RSSI()` で接続中APのRSSI取得（スキャン不要） |
-| 定数ハードコード | `config.txt` に `server_ip`, `server_port` 等も追加可能に |
-| `Set_PROCESS_XX` | 即時メモリ反映＋保存、サーバーへは送信しない（仕様確認要） |
-
-### 9.3 想定モジュール分割
-
-```
-BarCodeReader02/
-├── BarCodeReader02.ino   … setup()/loop()・状態機械
-├── config.h              … ピン定義・定数
-├── AppConfig.{h,cpp}     … LittleFS: ssid_list.txt / config.txt 読書き
-├── NetManager.{h,cpp}    … 最良AP選択・接続・再接続・RSSI
-├── Display.{h,cpp}       … ILI9341 画面レイアウト
-├── Leds.{h,cpp}          … 状態LED
-├── Scanner.{h,cpp}       … UART受信・行区切り・コマンド判定
-├── Sender.{h,cpp}        … TCP送受信（タイムアウト付き）
-└── OtaUpdater.{h,cpp}    … version.json 比較・HTTPUpdate
-```
-
-### 9.4 確認したい事項（次工程の前に決定）
-
-1. サーバーの応答形式（OK/NG の判定をしたいか、送信に終端 `\r\n` を付けてよいか）
-2. `Set_PROCESS_XX` のコードはサーバーへも送るべきか
-3. OTA を継続するか（`.bin` 方式でよいか、置き場所は GitHub Releases でよいか）
-4. LCD フォント（現行と同じ見た目が必要か、Adafruit GFX 標準フォントでよいか）
-5. サーバーIP/ポートを設定ファイル化するか
+移植方針・新仕様は **`SPEC_Arduino_BarCodeReader02.md`** に、
+サーバー側（`mysql_gateway.py`）の解析と改修案は **`SPEC_Server_mysql_gateway.md`** にまとめた。

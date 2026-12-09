@@ -7,7 +7,7 @@
 | 前提資料 | `SPEC_BarCodeReader02.md`（現行 MicroPython 版の解析）, `SPEC_Server_mysql_gateway.md`（サーバー解析） |
 | ファームウェア版数 | **1000 から開始**（MicroPython 版の最終版 901 より大きくする） |
 | 作成日 | 2026-12-08 |
-| ブランチ | `beta01` |
+| ブランチ | 仕様書 `beta01` / 開発 `ArduinoIDE` |
 
 ---
 
@@ -413,7 +413,7 @@ sequenceDiagram
 
 | Step | 内容 | 確認方法 |
 |---|---|---|
-| 1 | 骨組み・ピン定義・LED・LCD の表示 | 画面に何か表示され、LED が順に点灯する |
+| 1 | 骨組み・ピン定義・LED・LCD の表示 → **`ArduinoIDE` ブランチで作成済み（ビルド確認済み・実機未確認）** | 画面に何か表示され、LED が順に点灯する（確認手順は `BarCodeReader02/README.md` 4章） |
 | 2 | LittleFS の設定読書き・USB コンソール | `show` / `set` / `wifi add` が使える |
 | 3 | Wi-Fi（最良 AP の選択・再接続・RSSI 表示） | AP の電源を落として再接続を確認 |
 | 4 | Serial1 の受信・設定コード | `Set_PROCESS_42` と `WIFI:` の QR を読む |

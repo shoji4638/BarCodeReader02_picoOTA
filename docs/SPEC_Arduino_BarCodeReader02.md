@@ -154,7 +154,7 @@ PC のブラウザで開いている画面（乾燥炉履歴 `line_detail.php` �
 process_code=42            # 工程+ライン 2桁 (例: 1X=受入, 4X=コーター)
 server_host=10.16.1.41     # サーバー IP またはホスト名
 server_port=12345
-connect_timeout_ms=3000    # TCP 接続のタイムアウト
+connect_timeout_ms=3000    # TCP 接続のタイムアウト（500〜6000）
 reply_timeout_ms=15000     # 応答待ち（製番は Oracle 問合せがあるため長めにする）
 bt_enable=1                # 1: BT キーボードで PC のブラウザを更新する / 0: 使わない
 bt_type=ble                # ble | classic
@@ -283,6 +283,15 @@ FS 上のファイルは次の3通りで書き換えられる。どれで変更�
 
 - **失敗しても止まらない**（現行の `sys.exit` は廃止）。次の読取をそのまま受け付ける
 - 再送はしない（サーバー側で受信時刻を記録しているため、後から送ると時刻がずれる）。作業者に再読取してもらう
+
+**実装（ステップ5, `Sender`）**
+
+- 接続（`WiFiClient::connect`）は arduino-pico では**つながるか時間切れまで止まる**。ウォッチドッグ 8秒に掛からないよう `connect_timeout_ms` の上限を **6000** にした（範囲 500〜6000）
+- 返信待ち（`reply_timeout_ms`, 既定 15秒）は止めない。その間も画面・LED・ボタン・リーダー受信は動き、読んだコードは待ち行列（8件）に入って順に送られる
+- 返信の終わり: 改行 / サーバーの切断 / 文字が来てから 300ms 途切れた、のどれか（本番の mysql_gateway は改行なしで送って切断する）
+- `server_host` が IP の形なら DNS を引かない。`setNoDelay(true)`（1件が小さいので Nagle を切ってすぐ送る）
+- 結果欄の例: 緑 `OK SEIBAN 312ms` / 緑 `OK 128ms` / 黄 `NO ORDER` / 赤 `NG SERVER E1` / 赤 `NG CONNECT` / 赤 `NG NO REPLY` / 赤 `NG NO WIFI`。送信中は `SENDING...` と LED3（青）点灯
+- 試験用サーバー `tools/test_server.py`（本番と同じ返信。`--reply E2` / `--delay 20` / `--no-reply` で異常系も試せる）
 
 ---
 
@@ -520,7 +529,7 @@ sequenceDiagram
 | 2 | LittleFS の設定読書き・USB コンソール・押しボタンの役割 → **作成済み（ビルド確認済み・実機未確認）** | `show` / `set` / `wifi add` が使える |
 | 3 | Wi-Fi（最良 AP の選択・再接続・RSSI 表示）→ **作成済み（ビルド確認済み・実機未確認）** | AP の電源を落として再接続を確認 |
 | 4 | Serial1 の受信・設定コード → **作成済み（ビルド確認済み・実機未確認）** | `Set_PROCESS_42` と `WIFI:` の QR を読む |
-| 5 | TCP 送信（v2 の取り決め）＋ 現行サーバーとの接続試験 | task_file に登録される |
+| 5 | TCP 送信（v2 の取り決め）＋ 現行サーバーとの接続試験 → **作成済み（ビルド確認済み・実機未確認）** | task_file に登録される |
 | 6 | サーバー改修（スレッド化・応答コード・バインド変数）→ **kadoma_seisan `barcode_v2` で実装済み（DB は偽物で試験済み）** | 本番 DB で、複数台を同時に読んでも詰まらない |
 | 7 | BT キーボード（BLE, F5 / Ctrl+R） | 読込のたびに PC のブラウザが再読込される |
 | 8 | OTA（Releases） | v1000 → v1001 に自動で更新される |

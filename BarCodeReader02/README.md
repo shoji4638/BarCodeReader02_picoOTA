@@ -29,6 +29,30 @@ Raspberry Pi Pico 2 W ＋ シリアルバーコードリーダー ＋ ILI9341 LC
 
 > MicroPython 版の `config.txt` / `ssid_list.txt` は引き継がれない（4.2 のコンソールで入れ直す）。
 
+## 3.3 開発ステップ5（サーバー送信）の確認方法
+
+本番サーバーの前に、PC の試験用サーバーで確かめる（DB には何も書かない）:
+
+```bash
+python tools/test_server.py
+```
+
+本体側: `set server_host <PC の IP>` と `set server_port 12345`（終わったら本番の値に戻す）。
+
+| 確認 | やり方 | 期待する動き |
+|---|---|---|
+| 製番 | `10398538_0` を読む | `SENDING...`（LED3 青）→ 緑 `OK SEIBAN 25ms`。PC に `受信 '10398538_0_42' → 返信 '8'` |
+| その他 | `123456_ABCD` を読む | 緑 `OK ..ms`（返信 9） |
+| 受注なし | `--reply E2` で起動し直して読む | 黄 `NO ORDER` |
+| サーバー異常 | `--reply E9` | 赤 `NG SERVER E9`、LED4（赤）3秒 |
+| 返信が遅い | `--delay 3` | 3秒 `SENDING...` のあと緑。その間もボタン・画面は動く |
+| 返信なし | `--delay 20` か `--no-reply` | 赤 `NG NO REPLY`（15秒 / すぐ） |
+| サーバー停止 | test_server を止めて読む | 赤 `NG CONNECT`（すぐ。PC が無い IP なら最大 3秒） |
+| Wi-Fi なし | AP を切って読む | 赤 `NG NO WIFI` |
+| 連続読取 | `--delay 3` で 3件続けて読む | 1件ずつ順に送られる（取りこぼさない） |
+
+情報ページ（SW2）の `Send n ok n ng n` で件数が分かる。
+
 ## 3.4 開発ステップ4（リーダー・設定コード）の確認方法
 
 設定コードの印刷用シートを作る（A4 の PDF。工程・サーバー・Wi-Fi QR は必要なものを指定）:
@@ -194,9 +218,11 @@ python bcr_fs.py -p COM5 put config.txt         # Pico が複数つながって�
 | `NetManager.{h,cpp}` | Wi-Fi（最良 AP の選択・再接続・RSSI・10分で再起動） |
 | `Scanner.{h,cpp}` | リーダーの受信（Serial1, CR/LF か 50ms で区切る, 待ち行列 8件） |
 | `SettingCode.{h,cpp}`, `WifiQr.h` | 設定コード（Set_～ / WIFI: QR）の解析と実行 |
+| `Sender.{h,cpp}` | サーバーへの送信（接続・送信・返信待ちを止めずに行う） |
 | `Console.{h,cpp}` | USB シリアルのコンソール（1行ずつのコマンド・`put` でファイル受信） |
 | `fs_sample/` | `/config.txt`・`/wifi.txt` のサンプル（`data/` にコピーして使う） |
 | `../tools/bcr_fs.py` | PC から FS へファイルを送るツール（USB シリアル） |
+| `../tools/test_server.py` | 試験用サーバー（本番と同じ返信、異常系も再現） |
 | `../tools/make_setting_codes.py` | 設定バーコード / Wi-Fi QR の印刷用シート（PDF）を作る |
 | `Version.h` | 版数（FW_VERSION = 1000〜） |
 | `Pins.h` | ピン定義（基板 V1.00 / 試作を `BOARD_REV` で切替）・LCD の SPI 速度と向き |

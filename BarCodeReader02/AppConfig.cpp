@@ -25,7 +25,7 @@ const KeyDef KEYS[(uint8_t)CfgKey::Count] = {
   {"process_code",        "42",          VType::Str,  2, 2,     nullptr,          CG_UI,     "工程+ライン 2桁 (例: 1X=受入, 4X=コーター, 5X=取出)"},
   {"server_host",         "10.16.1.41",  VType::Str,  1, 63,    nullptr,          CG_SERVER, "サーバー IP またはホスト名"},
   {"server_port",         "12345",       VType::Int,  1, 65535, nullptr,          CG_SERVER, "サーバーのポート"},
-  {"connect_timeout_ms",  "3000",        VType::Int,  500, 30000, nullptr,        CG_SERVER, "TCP 接続のタイムアウト [ms]"},
+  {"connect_timeout_ms",  "3000",        VType::Int,  500, 6000,  nullptr,        CG_SERVER, "TCP 接続のタイムアウト [ms] (500〜6000。接続中は止まるのでウォッチドッグ 8秒未満)"},
   {"reply_timeout_ms",    "15000",       VType::Int,  1000, 60000, nullptr,       CG_SERVER, "応答待ち [ms]（製番は電脳の問合せがあるため長め）"},
   {"bt_enable",           "1",           VType::Bool, 0, 1,     nullptr,          CG_BT,     "1: BT キーボードで PC のブラウザを更新する / 0: 使わない"},
   {"bt_type",             "ble",         VType::Enum, 0, 0,     "ble|classic",    CG_BT,     "ble | classic"},

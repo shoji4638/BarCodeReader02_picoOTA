@@ -18,6 +18,9 @@
 //    ・リーダーから1件ずつ受け取り（CR/LF か 50ms の途切れで区切る）、コード欄に表示する
 //    ・Set_～ / WIFI: は設定コードとして処理（サーバーへは送らない）。結果を緑/赤で3秒表示
 //    ・通常のコードは表示だけ（サーバー送信はステップ5）。コンソールの scan <text> でも試せる
+//  【開発ステップ5】サーバーへの送信（Sender, 仕様書 6章）
+//    ・"<コード>_<工程>\n" を TCP で送り、返信 8/9/E2/E1/E9 を結果欄に色で表示
+//    ・返信待ちの間も止まらない。次に読んだコードは待ち行列（8件）に入り、終わり次第送る
 //    ・まだ BT はつながない（デモ表示はコンソールの demo on で見られる）
 //
 //  【ボード設定（Arduino IDE → ツール）】
@@ -37,6 +40,7 @@
 #include "NetManager.h"
 #include "Scanner.h"
 #include "SettingCode.h"
+#include "Sender.h"
 #include <WiFi.h>
 
 // ---- 状態遷移（仕様書 7.2）。ステップ2では Boot → LoadConfig → Ready を使う ----
@@ -60,6 +64,7 @@ static bool appCommand(const String &cmd, const String &args);
 static void rebootNow(const char *why);
 static void processScan(const String &code);
 static void demoStop();
+static void handleSendDone();
 
 // ---- デモ表示（画面の確認用。コンソールの demo on/off/next で操作） ----
 static bool     g_demo     = false;
@@ -154,7 +159,7 @@ static void showInfoPage() {
   l[n++] = String("FW   v") + FW_VERSION + " " + FW_STAGE;
   l[n++] = String("Board ") + (BOARD_REV == 100 ? "V1.00" : "PROTO") + "  L" + g_cfg.processCode();
   l[n++] = "SV   " + g_cfg.serverHost() + ":" + g_cfg.serverPort();
-  l[n++] = "TO   conn " + String(g_cfg.connectTimeoutMs()) + " rep " + String(g_cfg.replyTimeoutMs());
+  l[n++] = "Send " + String(g_sender.sent()) + " ok " + String(g_sender.okCount()) + " ng " + String(g_sender.ngCount());
   l[n++] = "WiFi " + String(NetManager::stateName(g_net.state())) + " (" + g_cfg.wifiCount() + " AP)";
   if (g_net.connected())
     l[n++] = " " + g_net.ssid() + " " + g_net.rssi() + "dBm ch" + g_net.channel();
@@ -324,11 +329,40 @@ static void processScan(const String &code) {
     g_readyAt = millis();
     g_readyPending = true;
   } else {
-    // ---- 通常のコード：ステップ5でサーバーへ送る ----
-    Serial.printf("[scan] -> %s_%s（サーバー送信はステップ5）\n", code.c_str(), g_cfg.processCode().c_str());
-    Ui::setResult(ResultKind::Info, "READ (no send yet)");
+    // ---- 通常のコード：サーバーへ送る。返信は loop() で待つ ----
     g_readyPending = false;
+    Ui::setResult(ResultKind::Info, "SENDING...");
+    g_leds.set(LedId::Net, true);
+    g_sender.start(code);
+    if (g_sender.done()) handleSendDone();      // Wi-Fi なし・接続失敗はすぐ終わる
+    return;                                     // AppState::Process のまま
   }
+  g_state = AppState::Ready;
+}
+
+// 送信が終わったとき：結果を表示する（仕様書 6章「応答と表示」）
+static void handleSendDone() {
+  g_sender.clearDone();
+  g_leds.set(LedId::Net, false);
+  const SendResult r = g_sender.result();
+  const String ms = " " + String(g_sender.elapsedMs()) + "ms";
+  switch (r) {
+    case SendResult::Seiban:  Ui::setResult(ResultKind::Ok,   "OK SEIBAN" + ms); break;
+    case SendResult::Ok:      Ui::setResult(ResultKind::Ok,   "OK" + ms);        break;
+    case SendResult::NoOrder: Ui::setResult(ResultKind::Warn, "NO ORDER");       break;
+    case SendResult::ServerError: {
+      String rep = g_sender.reply();
+      if (rep.length() > 8) rep = rep.substring(0, 8) + "~";
+      Ui::setResult(ResultKind::Ng, "NG SERVER " + (rep.length() ? rep : String("?")));
+      break;
+    }
+    default:                  Ui::setResult(ResultKind::Ng, Sender::resultName(r)); break;
+  }
+  if (!Sender::isRegistered(r)) g_leds.pulse(LedId::Error, 3000);
+  // ブラウザ更新の条件（仕様書 6章）。BT キーボードはステップ7で実装
+  const bool refresh = g_cfg.btEnable() &&
+      (Sender::isRegistered(r) || (g_cfg.btRefreshAlways() && r == SendResult::ServerError));
+  if (refresh) Serial.println(F("[bt] ブラウザ更新キーを送る（ステップ7で実装）"));
   g_state = AppState::Ready;
 }
 
@@ -489,6 +523,10 @@ void loop() {
   g_scanner.update();
   String code;
   if (g_state == AppState::Ready && g_scanner.pop(code)) processScan(code);
+
+  // ---- サーバー送信（返信待ち） ----
+  g_sender.update();
+  if (g_sender.done()) handleSendDone();
   if (g_readyPending && millis() - g_readyAt >= SET_RESULT_MS) {   // 設定コードの結果表示を戻す
     g_readyPending = false;
     Ui::setResult(ResultKind::Info, "READY");

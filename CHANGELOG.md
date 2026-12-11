@@ -3,6 +3,21 @@
 版数は `BarCodeReader02/Version.h` の `FW_VERSION`。新しいものを上に追加する。
 MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参照。
 
+## v1000 step5 — 2026-12-11（ブランチ ArduinoIDE）
+
+開発ステップ5：サーバーへの送信。
+
+- Sender（新規）: 1件ごとに接続 → `<コード>_<工程>\n` → 返信 → 切断。返信 8 / 9 / E2 / E1・E9・その他 を判定
+  - 接続は arduino-pico の仕様で止まるため、`connect_timeout_ms` の範囲を 500〜6000 にした（ウォッチドッグ 8秒未満）
+  - 返信待ち（既定 15秒）は止めない。待ちの間に読んだコードは待ち行列から順に送る
+  - 返信の終わり = 改行 / 切断 / 300ms 途切れ（本番 gateway は改行なしで送って切断する。kadoma_seisan barcode_v2 で確認）
+  - IP ならDNSを引かない、Nagle 無効。再送はしない
+- .ino: 結果欄（緑 OK SEIBAN / OK、黄 NO ORDER、赤 NG SERVER / CONNECT / NO REPLY / NO WIFI と経過 ms）、
+  LED3（青）送信中、LED4（赤）失敗 3秒。ブラウザ更新の条件判定（キー送出はステップ7）。情報ページに送信件数
+- tools/test_server.py（新規）: 試験用サーバー。本番と同じ返信、`--reply` / `--delay` / `--no-reply` / `--newline`。PC で動作確認済み
+- fs_sample/config.txt・仕様書 4.1/6/13・README を更新
+- 確認: BOARD_REV=100 / 0 の両方で警告なしでビルド（プログラム 488KB = 23%）。**実機での確認はまだ**
+
 ## v1000 step4 — 2026-12-11（ブランチ ArduinoIDE）
 
 開発ステップ4：バーコードリーダーと設定コード。

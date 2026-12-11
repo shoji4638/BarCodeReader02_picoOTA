@@ -10,7 +10,7 @@
 #  使い方:
 #    python make_setting_codes.py                                  … 基本のシート（工程 11〜59 は --process で）
 #    python make_setting_codes.py --process 42 45 51               … Set_PROCESS_42 などを追加
-#    python make_setting_codes.py --server 10.16.1.41:12345        … Set_SERVER_10.16.1.41_12345 を追加
+#    python make_setting_codes.py --server 10.16.200.15:12345        … Set_SERVER_10.16.200.15_12345 を追加
 #    python make_setting_codes.py --wifi "Factory-AP-1" "password1" … Wi-Fi QR を追加（何回でも）
 #    python make_setting_codes.py -o codes.pdf
 #
@@ -87,7 +87,7 @@ def items_from_args(a):
         if len(p) != 2 or not p.isdigit():
             sys.exit(f"--process は数字2桁: {p}")
         items.append((f"工程 {p}", "工程コードを変更", f"Set_PROCESS_{p}", "bar"))
-    if a.server:
+    if a.server and a.server != "none":
         host, _, port = a.server.rpartition(":")
         if not host or not port.isdigit():
             sys.exit("--server は ip:port の形で")
@@ -98,6 +98,7 @@ def items_from_args(a):
     items += [
         ("情報表示", "設定を画面に出す", "Set_INFO", "bar"),
         ("BT 使う", "ブラウザ更新 ON", "Set_BT_ON", "bar"),
+        ("更新：工程の画面", "4x→line_detail 5x→line_exit", "Set_BT_KEY_URL", "bar"),
         ("BT 使わない", "ブラウザ更新 OFF", "Set_BT_OFF", "bar"),
         ("更新キー F5", "", "Set_BT_KEY_F5", "bar"),
         ("更新キー Ctrl+R", "", "Set_BT_KEY_CTRLR", "bar"),
@@ -147,7 +148,7 @@ def render(items, title):
 def main():
     ap = argparse.ArgumentParser(description="設定バーコード / Wi-Fi QR のシートを作る")
     ap.add_argument("--process", nargs="*", default=[], help="Set_PROCESS_XX を作る工程コード（2桁）")
-    ap.add_argument("--server", help="ip:port")
+    ap.add_argument("--server", default="10.16.200.15:12345", help="ip:port（既定 10.16.200.15:12345。none で作らない）")
     ap.add_argument("--wifi", nargs=2, action="append", default=[], metavar=("SSID", "PASS"),
                     help="Wi-Fi QR（暗号化なしはパスワードに \"\"）")
     ap.add_argument("-o", "--out", default="setting_codes.pdf")

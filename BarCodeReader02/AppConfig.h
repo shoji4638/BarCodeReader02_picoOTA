@@ -24,6 +24,8 @@ enum class CfgKey : uint8_t {
   OtaEnable, OtaUrl,
   SettingCodeEnable,
   LcdBacklight,
+  BtKbdLayout,
+  WebBaseUrl,
   Count
 };
 
@@ -80,6 +82,13 @@ public:
   bool     btClassic() const          { return get(CfgKey::BtType) == "classic"; }
   const String &btName() const        { return get(CfgKey::BtName); }
   bool     btKeyCtrlR() const         { return get(CfgKey::BtRefreshKey) == "ctrl_r"; }
+  bool     btKeyUrl() const           { return get(CfgKey::BtRefreshKey) == "url"; }
+  bool     btKbdJis() const           { return get(CfgKey::BtKbdLayout) == "jis"; }
+  // 画面の URL の頭（空なら http://<server_host>/）
+  String   webBaseUrl() const {
+    const String &u = get(CfgKey::WebBaseUrl);
+    return u.length() ? u : "http://" + serverHost() + "/";
+  }
   bool     btRefreshAlways() const    { return get(CfgKey::BtRefreshOn) == "always"; }
   uint32_t btRefreshDelayMs() const   { return (uint32_t)get(CfgKey::BtRefreshDelayMs).toInt(); }
   bool     otaEnable() const          { return get(CfgKey::OtaEnable) == "1"; }

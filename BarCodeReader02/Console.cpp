@@ -59,6 +59,7 @@ void printHelp() {
     "  led                    LED の順次点灯テスト\n"
     "  lcd                    LCD の色テスト\n"
     "  bl <10-100>            明るさを一時的に変更（保存は set lcd_backlight）\n"
+    "  bt [test|unpair yes]   Bluetooth の状態 / 更新キーを1回送る / ペアリング消去\n"
     "  reboot                 再起動\n"
     "  scan <text>            リーダーで読んだときと同じ処理（scan だけなら受信件数）\n"
     "  ota                    （ステップ8 で実装）"));

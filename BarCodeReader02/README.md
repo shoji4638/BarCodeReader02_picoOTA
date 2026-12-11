@@ -29,6 +29,25 @@ Raspberry Pi Pico 2 W ＋ シリアルバーコードリーダー ＋ ILI9341 LC
 
 > MicroPython 版の `config.txt` / `ssid_list.txt` は引き継がれない（4.2 のコンソールで入れ直す）。
 
+## 3.2 開発ステップ7（Bluetooth キーボード）の確認方法
+
+1. 起動画面の `BT` 行に名前（例 `BCR_A1B2C3_42`）が出る。基板の LED（Pico 本体）が 1秒ごとに点滅＝接続待ち
+2. PC の「設定 → Bluetooth とデバイス → デバイスの追加 → Bluetooth」で、その名前を選んでペアリング。
+   LED が点灯、ステータス行が `BT●` になる
+3. PC でブラウザを開いて手前に置く。**SW3** を押す（または `Set_BT_TEST` を読む / コンソール `bt test`）
+   → アドレスバーに `http://10.16.200.15/line_detail.php?line=42`（工程 5x なら line_exit.php?line=4x）が打たれて開く
+4. 製番を読む → サーバーの返信のあとに同じ画面が開き直される
+
+| うまくいかないとき | 確かめること |
+|---|---|
+| URL が `http;//...` や `line=detail` のように崩れる | PC のキーボード設定と `bt_kbd_layout`（jis / us）が合っているか |
+| ひらがなが入る | IME がオンのまま。ブラウザで IME をオフにするか `set bt_refresh_key f5` |
+| 別の画面が開く | アドレスバーの候補が残った。PC の閲覧履歴を消すか、ブラウザを開き直す |
+| 何も起きない | ステータス行が `BT●` か（`bt` で状態）。ブラウザが手前にあるか |
+| ペアリングし直したい | PC 側で削除し、`bt unpair yes`（本体側も消して再起動） |
+
+コンソール `bt` で 名前・BT アドレス・開く URL・最後の結果 が分かる。
+
 ## 3.3 開発ステップ5（サーバー送信）の確認方法
 
 本番サーバーの前に、PC の試験用サーバーで確かめる（DB には何も書かない）:
@@ -59,7 +78,7 @@ python tools/test_server.py
 
 ```bash
 pip install qrcode python-barcode pillow
-python tools/make_setting_codes.py --process 42 45 --server 10.16.1.41:12345 --wifi "Factory-AP-1" "password1"
+python tools/make_setting_codes.py --process 42 45 --server 10.16.200.15:12345 --wifi "Factory-AP-1" "password1"
 ```
 
 Wi-Fi の QR はスマホの「Wi-Fi を共有」で出る QR でもよい（同じ形式）。**QR を読むにはリーダーが 2次元コードに対応している必要がある。**
@@ -219,6 +238,7 @@ python bcr_fs.py -p COM5 put config.txt         # Pico が複数つながって�
 | `Scanner.{h,cpp}` | リーダーの受信（Serial1, CR/LF か 50ms で区切る, 待ち行列 8件） |
 | `SettingCode.{h,cpp}`, `WifiQr.h` | 設定コード（Set_～ / WIFI: QR）の解析と実行 |
 | `Sender.{h,cpp}` | サーバーへの送信（接続・送信・返信待ちを止めずに行う） |
+| `BtKeyboard.{h,cpp}`, `KeyLayout.h` | Bluetooth キーボード（ブラウザの画面を開き直す）・JIS/US の打ち分け |
 | `Console.{h,cpp}` | USB シリアルのコンソール（1行ずつのコマンド・`put` でファイル受信） |
 | `fs_sample/` | `/config.txt`・`/wifi.txt` のサンプル（`data/` にコピーして使う） |
 | `../tools/bcr_fs.py` | PC から FS へファイルを送るツール（USB シリアル） |

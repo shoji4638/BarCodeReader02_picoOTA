@@ -152,14 +152,16 @@ PC のブラウザで開いている画面（乾燥炉履歴 `line_detail.php` �
 ```ini
 # BarCodeReader02 設定ファイル  (# から行末はコメント)
 process_code=42            # 工程+ライン 2桁 (例: 1X=受入, 4X=コーター)
-server_host=10.16.1.41     # サーバー IP またはホスト名
+server_host=10.16.200.15     # サーバー IP またはホスト名
 server_port=12345
 connect_timeout_ms=3000    # TCP 接続のタイムアウト（500〜6000）
 reply_timeout_ms=15000     # 応答待ち（製番は Oracle 問合せがあるため長めにする）
 bt_enable=1                # 1: BT キーボードで PC のブラウザを更新する / 0: 使わない
 bt_type=ble                # ble | classic
-bt_name=BCR02-42           # BT デバイス名（空なら BCR02-<MAC下4桁>）
-bt_refresh_key=f5          # f5 | ctrl_r   ブラウザ更新に送るキー
+bt_name=                   # BT デバイス名（空なら BCR_<BTアドレス下6桁>_<工程> 例 BCR_A1B2C3_42）
+bt_refresh_key=url         # url（工程の画面を開き直す）| f5 | ctrl_r
+bt_kbd_layout=jis          # jis | us   PC のキーボード設定
+web_base_url=              # 画面の URL の頭（空なら http://<server_host>/）
 bt_refresh_on=ok           # ok: 返信が 8/9/E2（登録できた）ときだけ / always: 返信があれば毎回
 bt_refresh_delay_ms=0      # 返信を受けてから更新キーを送るまでの待ち時間
 ota_enable=1
@@ -201,9 +203,9 @@ FS 上のファイルは次の3通りで書き換えられる。どれで変更�
 |---|---|---|
 | `Set_PROCESS_XX` | 工程コードを変更（現行と互換） | `Set_PROCESS_42` |
 | `Set_BT_ON` / `Set_BT_OFF` | BT のブラウザ更新を使う／使わない | |
-| `Set_BT_KEY_F5` / `Set_BT_KEY_CTRLR` | 更新に送るキーを変更 | |
+| `Set_BT_KEY_URL` / `Set_BT_KEY_F5` / `Set_BT_KEY_CTRLR` | 更新の方法を変更（工程の画面を開き直す / F5 / Ctrl+R） | |
 | `Set_BT_TEST` | 今すぐ更新キーを1回送る（ペアリングの確認用） | |
-| `Set_SERVER_<ip>_<port>` | サーバーを変更 | `Set_SERVER_10.16.1.41_12345` |
+| `Set_SERVER_<ip>_<port>` | サーバーを変更 | `Set_SERVER_10.16.200.15_12345` |
 | `WIFI:S:<ssid>;T:WPA;P:<pass>;;` | Wi-Fi を追加（同じ SSID があれば上書き） | スマホの「Wi-Fi共有QR」と同じ標準形式。`\;` `\,` `\:` `\\` のエスケープに対応 |
 | `Set_WIFI_CLEAR` | Wi-Fi 設定をすべて削除 | |
 | `Set_BT_UNPAIR` | BT のペアリング情報を消去 | |
@@ -385,7 +387,7 @@ stateDiagram-v2
 ├──────────────────────────────────────────┤
 │ ███  OK 製番   312ms  ███                 │ ← 結果欄 (背景色: 緑/黄/赤, 文字サイズ3)
 ├──────────────────────────────────────────┤
-│ SV 10.16.1.41:12345   AP Factory-AP-1    │ ← 補助情報 (文字サイズ1)
+│ SV 10.16.200.15:12345   AP Factory-AP-1    │ ← 補助情報 (文字サイズ1)
 └──────────────────────────────────────────┘
 ```
 
@@ -408,14 +410,21 @@ stateDiagram-v2
 
 ---
 
-## 10. Bluetooth キーボード機能（ブラウザ更新）
+## 10. Bluetooth キーボード機能（ブラウザ更新）→ ステップ7で実装
 
 ### 10.1 概要
 
 Pico 2 W（CYW43439）を **Bluetooth の HID キーボード**としてライン脇の PC とペアリングする。
-バーコードを読んでサーバーの登録が終わったら（返信を受けたら）、**F5（または Ctrl+R）を1回送り**、
-PC のブラウザで開いている画面を再読込して、読んだ結果をすぐ表示させる。
+バーコードを読んでサーバーの登録が終わったら（返信を受けたら）、キー操作を送って **PC のブラウザに工程の画面を開き直させる**。
 PC 側に専用のソフトやドライバは要らない（普通の Bluetooth キーボードとして認識される）。
+
+| 工程コード | 開き直す画面（`bt_refresh_key=url`, 既定） |
+|---|---|
+| 4x（コーター） | `<web>/line_detail.php?line=4x` |
+| 5x（乾燥炉 取出し） | `<web>/line_exit.php?line=4x`（line_exit.php はコーターのライン番号で開く。例 52 → `line=42`） |
+| それ以外（1x 受入など） | F5（今の画面を更新） |
+
+`<web>` は `web_base_url`（空なら `http://<server_host>/`。画面は サーバーの /var/www/html）。
 
 ```mermaid
 sequenceDiagram
@@ -423,11 +432,11 @@ sequenceDiagram
     participant P as Pico 2 W
     participant G as mysql_gateway
     participant PC as ライン脇の PC（ブラウザ）
-    R->>P: 10398538_0
+    R->>P: 10398538
     P->>G: 10398538_0_42 + LF
     G-->>P: 8（task_file 登録済み）
-    P->>PC: [BT] F5 押す → 離す
-    PC->>PC: 再読込（line_detail.php に今の読込が出る）
+    P->>PC: [BT] 英数 → Ctrl+L → http://10.16.200.15/line_detail.php?line=42 → Delete → Enter
+    PC->>PC: 画面を開き直す（今の読込が出る）
 ```
 
 ### 10.2 仕様
@@ -436,25 +445,27 @@ sequenceDiagram
 |---|---|
 | 方式 | `bt_type=ble`（BLE HID, 既定）/ `classic`（Bluetooth Classic HID） |
 | 対応する PC | BLE: Windows 10/11, macOS, Linux。Classic: BLE HID を使えない古い PC |
-| デバイス名 | `bt_name`（既定 `BCR02-<MAC下4桁>`）。ラインごとに変えると、PC の Bluetooth 設定で見分けやすい |
+| デバイス名 | `bt_name`。**空なら `BCR_<BTアドレス下6桁>_<工程>`**（例 `BCR_A1B2C3_42`）。BT アドレス = Wi-Fi の MAC の最後の1バイト +1。名前は起動時に決まる（工程を変えたら再起動で反映） |
 | ペアリング | 起動すると接続待ちになる。PC の「Bluetooth とデバイス → デバイスの追加」でデバイス名を選ぶ。ペアリング情報は保存され、次回から自動で再接続する |
-| ペアリング解除 | `Set_BT_UNPAIR` またはコンソールで `bt unpair` |
-| 送るキー | `bt_refresh_key=f5`（既定）: F5（HID キーコード 0x3E）/ `ctrl_r`: 左 Ctrl（修飾 0x01）+ R（0x15） |
-| 押す時間 | 押す → 30ms → 離す（取りこぼし防止） |
-| 送る条件 | `bt_refresh_on=ok`（既定）: 返信が 8/9/E2（登録できた）とき / `always`: 返信があれば毎回 |
-| 状態表示 | ステータス行に BT●（接続中）/ BT○（接続待ち）、基板 LED（点灯＝接続中、1Hz 点滅＝接続待ち） |
+| ペアリング解除 | `Set_BT_UNPAIR` またはコンソールで `bt unpair yes`（消して再起動） |
+| 送るキー | `bt_refresh_key=url`（既定）: 英数（IME オフ, HID 0x91）→ Ctrl+L → URL → Delete（アドレスバーの自動補完を消す）→ Enter / `f5`: F5（0x3E）/ `ctrl_r`: Ctrl+R |
+| キー配列 | `bt_kbd_layout=jis`（既定, 日本語 106/109）/ `us`。HID は「キーの位置」を送るので、URL の記号（`: = _ &` など）は PC の配列に合わせて打ち分ける（`KeyLayout.h`） |
+| 送る条件 | `bt_refresh_on=ok`（既定）: 返信が 8/9/E2（登録できた）とき / `always`: サーバーの返信があれば毎回 |
+| 遅らせる | `bt_refresh_delay_ms`（0〜5000）。サーバーの DB 反映を待ちたいとき |
+| 時間 | URL は1文字ごとに 押す→離す の2報告。BLE は通信1回に1報告なので **1〜3秒ほど**かかる（その間は止まる。ウォッチドッグは都度リセット） |
+| 状態表示 | ステータス行に BT●（接続中）/ BT○（接続待ち）、基板 LED（点灯＝接続中、1Hz 点滅＝接続待ち）。未接続で送れなかったときは補助欄に `BT OFF: page not updated` |
 | Wi-Fi との同時使用 | CYW43439 は Wi-Fi と BT の同時動作に対応（アンテナは共有するが、1件数十バイトなので影響はない） |
-
-- F5 も Ctrl+R も、**キーボード配列（JIS / US）に関係なく同じキーコード**なので、配列の変換は要らない（前版の JIS 変換表の案は削除）
-- F5 は、ノート PC の Fn キーの設定に関係なく F5 として届く（HID で F5 のキーコードを直接送るため）
+| 実装メモ | arduino-pico の KeyboardBLE / KeyboardBT は `press()` で HID 0x77 までしか送れず（JIS の `_` = 0x87、英数 = 0x91 が送れない）、`sendReport()` は外から呼べないため、ライブラリと同じ手順（`PicoBluetoothBLEHID.send()` / `PicoBluetoothHID.send()`）で8バイトの報告を直接送る |
 
 ### 10.3 運用上の注意
 
 - キー入力は**その時点で手前にある（フォーカスのある）ウィンドウ**に届く。ブラウザを全画面（F11）またはキオスクモードで開き、ほかのアプリを手前に出さない運用にする
-  - Windows の例: `msedge --kiosk "http://<サーバー>/line_detail.php?line=42" --edge-kiosk-type=fullscreen`
+  - Windows の例: `msedge --kiosk "http://10.16.200.15/line_detail.php?line=42" --edge-kiosk-type=fullscreen`
+- **日本語入力（IME）**: URL を打つ前に「英数」キーを送って IME をオフにする（Windows 10 以降の日本語キーボード設定で有効）。効かない PC では、ブラウザで IME をオフにしておくか `bt_refresh_key=f5` にする
+- **PC のキーボード設定が英語（US）なら** `bt_kbd_layout=us` にする（違うと `:` `=` `_` が別の文字になり、URL が壊れる）
 - 1台の PC に1台のリーダーをペアリングする（BLE HID は1対1で接続）
-- F5 で再読込すると、入力中のフォーム（メモ欄など）の内容は消える。入力欄を使う画面を開いておく PC では `bt_enable=0` にする
-- 試験: `Set_BT_TEST` を読むと更新キーを1回送る。PC のブラウザが再読込されれば OK
+- 画面を開き直すと、入力中のフォーム（メモ欄など）の内容は消える。入力欄を使う画面を開いておく PC では `bt_enable=0` にする
+- 試験: SW3、`Set_BT_TEST` または コンソール `bt test` で1回送る。`bt` で名前・アドレス・開く URL を確認できる
 
 ### 10.4 将来の拡張（v1.0 では行わない）
 
@@ -531,7 +542,7 @@ sequenceDiagram
 | 4 | Serial1 の受信・設定コード → **作成済み（ビルド確認済み・実機未確認）** | `Set_PROCESS_42` と `WIFI:` の QR を読む |
 | 5 | TCP 送信（v2 の取り決め）＋ 現行サーバーとの接続試験 → **作成済み（ビルド確認済み・実機未確認）** | task_file に登録される |
 | 6 | サーバー改修（スレッド化・応答コード・バインド変数）→ **kadoma_seisan `barcode_v2` で実装済み（DB は偽物で試験済み）** | 本番 DB で、複数台を同時に読んでも詰まらない |
-| 7 | BT キーボード（BLE, F5 / Ctrl+R） | 読込のたびに PC のブラウザが再読込される |
+| 7 | BT キーボード（BLE, 工程の画面を開き直す / F5 / Ctrl+R）→ **作成済み（ビルド確認済み・実機未確認）** | 読込のたびに PC のブラウザが再読込される |
 | 8 | OTA（Releases） | v1000 → v1001 に自動で更新される |
 | 9 | ウォッチドッグ・連続運転試験 | 24時間の連続運転 |
 
@@ -539,7 +550,7 @@ sequenceDiagram
 
 ## 14. 未決事項
 
-1. ブラウザ更新を受ける PC と画面（ラインごとに `line_detail.php?line=4X` でよいか）
+（決定済み 2026-12-11: 4x → line_detail.php?line=4x、5x → line_exit.php?line=4x。BT 名 BCR_<BTアドレス下6桁>_<工程>。サーバー 10.16.200.15:12345）
 2. kadoma_seisan の `barcode_v2` を `kansou` にマージする時期（もう一方の Claude Code セッションと調整）
 
 （決定済み 2026-12-11: 押しボタン SW2=情報ページ / SW3=BT 試験 / SW4=明るさ / SW5 長押し=再起動、

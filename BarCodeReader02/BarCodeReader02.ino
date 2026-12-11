@@ -21,7 +21,11 @@
 //  【開発ステップ5】サーバーへの送信（Sender, 仕様書 6章）
 //    ・"<コード>_<工程>\n" を TCP で送り、返信 8/9/E2/E1/E9 を結果欄に色で表示
 //    ・返信待ちの間も止まらない。次に読んだコードは待ち行列（8件）に入り、終わり次第送る
-//    ・まだ BT はつながない（デモ表示はコンソールの demo on で見られる）
+//  【開発ステップ7】Bluetooth キーボードで PC のブラウザを更新（BtKeyboard, 仕様書 10章）
+//    ・名前 BCR_<BTアドレス下6桁>_<工程>。登録できたら（8/9/E2）工程の画面を開き直す
+//      4x → line_detail.php?line=4x、5x → line_exit.php?line=4x（bt_refresh_key=url。f5 / ctrl_r も可）
+//    ・SW3 / Set_BT_TEST で1回送る、Set_BT_UNPAIR でペアリング消去、基板 LED（Pico）で接続状態
+//    ・デモ表示はコンソールの demo on で見られる
 //
 //  【ボード設定（Arduino IDE → ツール）】
 //    ボード              : Raspberry Pi Pico 2W（arduino-pico / Earle F. Philhower 版）
@@ -41,6 +45,7 @@
 #include "Scanner.h"
 #include "SettingCode.h"
 #include "Sender.h"
+#include "BtKeyboard.h"
 #include <WiFi.h>
 
 // ---- 状態遷移（仕様書 7.2）。ステップ2では Boot → LoadConfig → Ready を使う ----
@@ -65,6 +70,8 @@ static void rebootNow(const char *why);
 static void processScan(const String &code);
 static void demoStop();
 static void handleSendDone();
+static void btTest();
+static void updateBtLed();
 
 // ---- デモ表示（画面の確認用。コンソールの demo on/off/next で操作） ----
 static bool     g_demo     = false;
@@ -97,7 +104,11 @@ static StatusView realStatus() {
     case NetState::Connected: st.wifi = WifiView::Connected; st.rssi = g_net.rssi(); break;
     default:                  st.wifi = WifiView::Connecting; break;
   }
-  st.bt      = BtView::Off;     // ステップ7で実装
+  switch (g_bt.state()) {
+    case BtState::Off:       st.bt = BtView::Off; break;
+    case BtState::Waiting:   st.bt = BtView::Waiting; break;
+    case BtState::Connected: st.bt = BtView::Connected; break;
+  }
   return st;
 }
 
@@ -146,6 +157,11 @@ static void applyConfig(uint8_t mask) {
   if (mask & CG_UI) Ui::setBacklight(g_cfg.lcdBacklight());
   if (g_demo) { if (mask & CG_WIFI) g_net.onListChanged(); return; }   // デモ中は画面を書き換えない（demo off で戻る）
   if (mask & CG_WIFI) g_net.onListChanged();   // AP 一覧が変わった
+  // BT の名前（工程から作る）・有効/無効・方式は起動時に決まる
+  if (g_bt.started() && !g_cfg.btName().length() && (mask & CG_UI) && BtKeyboard::autoName() != g_bt.name())
+    Serial.println("[bt] BT の名前は再起動後に " + BtKeyboard::autoName() + " になります");
+  if ((mask & CG_BT) && (g_cfg.btEnable() != g_bt.started() || (g_bt.started() && g_cfg.btName().length() && g_cfg.btName() != g_bt.name())))
+    Serial.println(F("[bt] BT の有効/無効・名前・方式の変更は再起動後に反映されます"));
   if (mask & (CG_UI | CG_SERVER | CG_WIFI)) refreshMain();
 }
 
@@ -166,8 +182,8 @@ static void showInfoPage() {
   else
     l[n++] = " " + (g_net.lastError().length() ? g_net.lastError() : String("-"));
   l[n++] = "IP   " + (g_net.connected() ? WiFi.localIP().toString() : String("-"));
-  l[n++] = String("BT   ") + (g_cfg.btEnable() ? (g_cfg.btClassic() ? "classic " : "ble ") : "off ")
-           + (g_cfg.btKeyCtrlR() ? "Ctrl+R" : "F5") + (g_cfg.btRefreshAlways() ? " all" : " ok");
+  l[n++] = !g_bt.started() ? String("BT   off")
+           : "BT   " + g_bt.name() + (g_bt.state() == BtState::Connected ? " CONN" : " WAIT");
   l[n++] = String("OTA ") + (g_cfg.otaEnable() ? "on" : "off") + " Set " + (g_cfg.settingCodeEnable() ? "on" : "off")
            + " LCD " + g_cfg.lcdBacklight() + "%";
   l[n++] = (fsOk ? "FS " + String((uint32_t)(fi.usedBytes / 1024)) + "/" + String((uint32_t)(fi.totalBytes / 1024)) + "K"
@@ -286,6 +302,23 @@ static bool appCommand(const String &cmd, const String &args) {
     return true;
   }
   if (cmd == "reboot") { rebootNow("console"); return true; }
+  if (cmd == "bt") {
+    if (args == "test") { btTest(); Serial.println(g_bt.lastResult()); return true; }
+    if (args == "unpair yes") { g_bt.unpairAll(); rebootNow("bt unpair"); return true; }
+    if (args == "unpair") { Serial.println(F("ペアリング情報を消して再起動するときは: bt unpair yes")); return true; }
+    Serial.printf("state   : %s\n", !g_bt.started() ? "OFF (bt_enable=0)" : g_bt.state() == BtState::Connected ? "CONNECTED" : "WAITING (ペアリング待ち)");
+    Serial.printf("name    : %s（今の設定なら %s）\n", g_bt.started() ? g_bt.name().c_str() : "-",
+                  (g_cfg.btName().length() ? g_cfg.btName() : BtKeyboard::autoName()).c_str());
+    Serial.printf("address : %s\n", g_bt.address().c_str());
+    Serial.printf("type    : %s  key=%s  layout=%s  on=%s  delay=%lums\n", g_cfg.btClassic() ? "classic" : "ble",
+                  g_cfg.get(CfgKey::BtRefreshKey).c_str(), g_cfg.get(CfgKey::BtKbdLayout).c_str(),
+                  g_cfg.get(CfgKey::BtRefreshOn).c_str(), (unsigned long)g_cfg.btRefreshDelayMs());
+    const String url = BtKeyboard::refreshUrl();
+    Serial.printf("page    : %s\n", url.length() ? url.c_str() : "（この工程は画面なし → F5）");
+    if (g_bt.lastResult().length()) Serial.printf("last    : %s\n", g_bt.lastResult().c_str());
+    Serial.println(F("bt test … 1回送る / bt unpair yes … ペアリング消去して再起動"));
+    return true;
+  }
   return false;
 }
 
@@ -320,12 +353,17 @@ static void processScan(const String &code) {
     switch (r.action) {
       case SettingCode::Action::ShowInfo: showInfoPage(); break;
       case SettingCode::Action::Reboot:   Ui::setResult(ResultKind::Ok, msg); delay(500); rebootNow("Set_REBOOT"); break;
-      case SettingCode::Action::BtTest:
-      case SettingCode::Action::BtUnpair: msg += ": step7"; kind = ResultKind::Info; break;
+      case SettingCode::Action::BtTest:   btTest(); msg = ""; break;
+      case SettingCode::Action::BtUnpair:
+        g_bt.unpairAll();
+        Ui::setResult(ResultKind::Ok, msg);
+        delay(500);
+        rebootNow("Set_BT_UNPAIR");      // BT を作り直すため再起動
+        break;
       case SettingCode::Action::OtaCheck: msg += ": step8"; kind = ResultKind::Info; break;
       default: break;
     }
-    Ui::setResult(kind, msg);
+    if (msg.length()) Ui::setResult(kind, msg);
     g_readyAt = millis();
     g_readyPending = true;
   } else {
@@ -359,11 +397,35 @@ static void handleSendDone() {
     default:                  Ui::setResult(ResultKind::Ng, Sender::resultName(r)); break;
   }
   if (!Sender::isRegistered(r)) g_leds.pulse(LedId::Error, 3000);
-  // ブラウザ更新の条件（仕様書 6章）。BT キーボードはステップ7で実装
-  const bool refresh = g_cfg.btEnable() &&
-      (Sender::isRegistered(r) || (g_cfg.btRefreshAlways() && r == SendResult::ServerError));
-  if (refresh) Serial.println(F("[bt] ブラウザ更新キーを送る（ステップ7で実装）"));
+  // ブラウザ更新（仕様書 6章）：登録できたとき（8/9/E2）。always なら サーバーの返信があれば毎回
+  const bool refresh = Sender::isRegistered(r) || (g_cfg.btRefreshAlways() && r == SendResult::ServerError);
+  if (refresh) g_bt.requestRefresh();
   g_state = AppState::Ready;
+}
+
+// BT テスト（SW3 / Set_BT_TEST / コンソール bt test）：更新キーをすぐ1回送る
+static void btTest() {
+  if (!g_bt.started()) { Ui::setResult(ResultKind::Warn, "BT DISABLED"); return; }
+  if (g_bt.state() != BtState::Connected) { Ui::setResult(ResultKind::Warn, "BT NOT PAIRED"); return; }
+  Ui::setResult(ResultKind::Info, "BT TEST...");
+  g_bt.requestRefresh(true);
+  g_bt.update();                      // すぐ送る（1〜3秒）
+  Ui::setResult(g_bt.lastResult() == "BT NG" ? ResultKind::Ng : ResultKind::Ok, g_bt.lastResult());
+  g_readyAt = millis();
+  g_readyPending = true;
+}
+
+// 基板 LED（Pico 本体の LED）：消灯=BT 無効 / 点滅(1Hz)=接続待ち / 点灯=接続済み
+static void updateBtLed() {
+  static int last = -1;
+  const int st = (int)g_bt.state();
+  if (st == last || g_demo) return;
+  last = st;
+  switch (g_bt.state()) {
+    case BtState::Off:       g_leds.set(LedId::Bt, false); break;
+    case BtState::Waiting:   g_leds.blink(LedId::Bt, 1000); break;
+    case BtState::Connected: g_leds.set(LedId::Bt, true);  break;
+  }
 }
 
 // SW4：明るさを 100 → 70 → 40 → 20 → 100 … と変えて保存する
@@ -389,9 +451,9 @@ static void handleButtons() {
         case BtnId::Btn1:   // SW2：情報ページ ⇔ 運用画面
           if (Ui::pageActive()) refreshMain(); else showInfoPage();
           break;
-        case BtnId::Btn2:   // SW3：BT テスト（ステップ7で実装）
+        case BtnId::Btn2:   // SW3：BT テスト（更新キーを1回送る）
           if (Ui::pageActive()) refreshMain();
-          Ui::setResult(ResultKind::Info, "BT TEST: step7");
+          btTest();
           break;
         case BtnId::Btn3:   // SW4：明るさ
           stepBacklight();
@@ -486,7 +548,14 @@ void setup() {
 
   // 以降のステップで実装する項目
   Ui::bootStep("OTA");    Ui::bootResult(ResultKind::Info, "SKIP");
-  Ui::bootStep("BT");     Ui::bootResult(ResultKind::Info, "SKIP");
+  // ---- Bluetooth キーボード（ステップ7） ----
+  Ui::bootStep("BT");
+  if (g_cfg.btEnable()) {
+    g_bt.begin();
+    Ui::bootResult(ResultKind::Ok, g_bt.name().c_str());
+  } else {
+    Ui::bootResult(ResultKind::Info, "OFF");
+  }
   delay(1500);
 
   // ---- 運用画面 ----
@@ -523,6 +592,15 @@ void loop() {
   g_scanner.update();
   String code;
   if (g_state == AppState::Ready && g_scanner.pop(code)) processScan(code);
+
+  // ---- Bluetooth キーボード ----
+  g_bt.update();
+  updateBtLed();
+  if (g_bt.takeChanged() && !g_demo) {
+    refreshStatusOnly();
+    const String &br = g_bt.lastResult();
+    if (br == "BT OFF" || br == "BT NG") Ui::setInfo(infoLine1(), br + ": page not updated");
+  }
 
   // ---- サーバー送信（返信待ち） ----
   g_sender.update();

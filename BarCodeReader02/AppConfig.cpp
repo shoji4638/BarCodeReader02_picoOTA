@@ -23,14 +23,14 @@ struct KeyDef {
 // ---- 設定キーの表（enum CfgKey と同じ順に並べること） ----
 const KeyDef KEYS[(uint8_t)CfgKey::Count] = {
   {"process_code",        "42",          VType::Str,  2, 2,     nullptr,          CG_UI,     "工程+ライン 2桁 (例: 1X=受入, 4X=コーター, 5X=取出)"},
-  {"server_host",         "10.16.1.41",  VType::Str,  1, 63,    nullptr,          CG_SERVER, "サーバー IP またはホスト名"},
+  {"server_host",         "10.16.200.15",  VType::Str,  1, 63,    nullptr,          CG_SERVER, "サーバー IP またはホスト名"},
   {"server_port",         "12345",       VType::Int,  1, 65535, nullptr,          CG_SERVER, "サーバーのポート"},
   {"connect_timeout_ms",  "3000",        VType::Int,  500, 6000,  nullptr,        CG_SERVER, "TCP 接続のタイムアウト [ms] (500〜6000。接続中は止まるのでウォッチドッグ 8秒未満)"},
   {"reply_timeout_ms",    "15000",       VType::Int,  1000, 60000, nullptr,       CG_SERVER, "応答待ち [ms]（製番は電脳の問合せがあるため長め）"},
   {"bt_enable",           "1",           VType::Bool, 0, 1,     nullptr,          CG_BT,     "1: BT キーボードで PC のブラウザを更新する / 0: 使わない"},
   {"bt_type",             "ble",         VType::Enum, 0, 0,     "ble|classic",    CG_BT,     "ble | classic"},
-  {"bt_name",             "",            VType::Str,  0, 24,    nullptr,          CG_BT,     "BT デバイス名（空なら BCR02-<MAC下4桁>）"},
-  {"bt_refresh_key",      "f5",          VType::Enum, 0, 0,     "f5|ctrl_r",      CG_BT,     "f5 | ctrl_r  ブラウザ更新に送るキー"},
+  {"bt_name",             "",            VType::Str,  0, 24,    nullptr,          CG_BT,     "BT デバイス名（空なら BCR_<BTアドレス下6桁>_<工程> 例 BCR_A1B2C3_42）"},
+  {"bt_refresh_key",      "url",         VType::Enum, 0, 0,     "url|f5|ctrl_r",  CG_BT,     "url: 工程の画面を開き直す（4x→line_detail, 5x→line_exit）/ f5 | ctrl_r: 今の画面を更新"},
   {"bt_refresh_on",       "ok",          VType::Enum, 0, 0,     "ok|always",      CG_BT,     "ok: 返信が 8/9/E2 のときだけ / always: 返信があれば毎回"},
   {"bt_refresh_delay_ms", "0",           VType::Int,  0, 5000,  nullptr,          CG_BT,     "返信を受けてから更新キーを送るまで [ms]"},
   {"ota_enable",          "1",           VType::Bool, 0, 1,     nullptr,          CG_OTA,    "1: 起動時に OTA 確認する"},
@@ -38,6 +38,8 @@ const KeyDef KEYS[(uint8_t)CfgKey::Count] = {
                                          VType::Str,  10, 200,  nullptr,          CG_OTA,    "version.json と .bin の置き場所（/ で終わる）"},
   {"setting_code_enable", "1",           VType::Bool, 0, 1,     nullptr,          CG_MISC,   "0: 設定バーコード（Set_～ / WIFI:）を受け付けない"},
   {"lcd_backlight",       "100",         VType::Int,  10, 100,  nullptr,          CG_UI,     "LCD の明るさ [%] (10〜100)"},
+  {"bt_kbd_layout",       "jis",         VType::Enum, 0, 0,     "jis|us",         CG_BT,     "PC のキーボード設定 jis（日本語 106/109）| us（英語 101/104）。URL の記号を打ち分ける"},
+  {"web_base_url",        "",            VType::Str,  0, 100,   nullptr,          CG_BT,     "画面の URL の頭（空なら http://<server_host>/。例 http://10.16.200.15/）"},
 };
 
 bool isPrintableAscii(const String &s) {
@@ -119,6 +121,11 @@ String AppConfig::validate(CfgKey k, const String &v) {
       if (v.indexOf(' ') >= 0) return "空白は使えません";
       break;
     case CfgKey::BtName:
+      break;
+    case CfgKey::WebBaseUrl:
+      if (v.length() == 0) break;
+      if (!(v.startsWith("https://") || v.startsWith("http://"))) return "http:// で始めてください";
+      if (!v.endsWith("/")) return "/ で終えてください";
       break;
     case CfgKey::OtaUrl:
       if (!(v.startsWith("https://") || v.startsWith("http://"))) return "https:// で始めてください";

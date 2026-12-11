@@ -3,6 +3,25 @@
 版数は `BarCodeReader02/Version.h` の `FW_VERSION`。新しいものを上に追加する。
 MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参照。
 
+## v1000 step7 — 2026-12-11（ブランチ ArduinoIDE）
+
+開発ステップ7：Bluetooth キーボードで PC のブラウザを更新。あわせて打合せの変更 ①〜③。
+
+- ① サーバーの既定を **10.16.200.15:12345** に（`server_host` 既定値・サンプル・設定コードシートの既定 `Set_SERVER_10.16.200.15_12345`）。
+  ※ すでに `/config.txt` がある本体は保存済みの値のまま。`Set_SERVER_10.16.200.15_12345` を読むか `set server_host 10.16.200.15`
+- ② BT の名前を **`BCR_<BTアドレス下6桁>_<工程>`**（例 `BCR_A1B2C3_42`）に。`bt_name` を書けばその名前。工程を変えたら再起動で反映
+- ③ BtKeyboard（新規）: 登録できたら（8/9/E2）**工程の画面を開き直す**（`bt_refresh_key=url`, 既定）
+  - 4x → `line_detail.php?line=4x`、5x → `line_exit.php?line=4x`（52 → 42。line_exit.php はコーターのライン番号で開くことを kadoma_seisan で確認）、それ以外は F5
+  - 英数（IME オフ）→ Ctrl+L → URL → Delete（自動補完を消す）→ Enter。`f5` / `ctrl_r` も選べる
+  - KeyLayout.h（新規）: JIS / US 配列の打ち分け（`bt_kbd_layout`, 既定 jis）。PC で試験（URL の全文字・記号の位置・工程→画面）
+  - ライブラリの `press()` では JIS の `_`(0x87)・英数(0x91) が送れないため、8バイトの報告を直接送る
+  - BLE（既定）/ Classic。SW3・`Set_BT_TEST`・コンソール `bt test` で1回送る。`Set_BT_UNPAIR` / `bt unpair yes` で消去して再起動
+  - ステータス行 BT●/○、基板 LED（点灯/点滅）、送れなかったときは補助欄に `BT OFF: page not updated`
+- 新しい設定: `bt_kbd_layout`、`web_base_url`（空なら http://<server_host>/）。新しい設定コード `Set_BT_KEY_URL`
+- 情報ページに BT の名前と接続状態。コンソール `bt`（状態・名前・アドレス・開く URL）
+- 仕様書 10章を書き直し、5.1・4.1・13・14（未決事項1を決定）を更新
+- 確認: BOARD_REV=100 / 0 の両方でビルド（プログラム 579KB = 27%）。警告は arduino-pico の HID ライブラリ自身のもののみ。**実機での確認はまだ**
+
 ## v1000 step5 修正 — 2026-12-11（ブランチ ArduinoIDE）
 
 - **数字8桁だけの製番（枝番なし）を読んだときは `_0` を補って `<8桁>_0_<工程>` を送る**（例 `10403371` → `10403371_0_53`）。

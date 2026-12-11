@@ -101,6 +101,7 @@ Result handle(const String &code) {
   if (c == "BT_OFF")       return setKey(CfgKey::BtEnable, "0", "SET BT OFF");
   if (c == "BT_KEY_F5")    return setKey(CfgKey::BtRefreshKey, "f5", "SET BT KEY F5");
   if (c == "BT_KEY_CTRLR") return setKey(CfgKey::BtRefreshKey, "ctrl_r", "SET BT KEY CTRL+R");
+  if (c == "BT_KEY_URL")   return setKey(CfgKey::BtRefreshKey, "url", "SET BT KEY URL");
   if (c == "BT_TEST")      return okr("BT TEST", "BT 更新キーを1回送る", 0, Action::BtTest);
   if (c == "BT_UNPAIR")    return okr("BT UNPAIR", "BT のペアリング情報を消す", 0, Action::BtUnpair);
   // ---- Wi-Fi ----

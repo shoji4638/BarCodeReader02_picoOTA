@@ -338,6 +338,26 @@ stateDiagram-v2
 - **10分間つながらなければ再起動する**（現行は5秒で即リセットしていたが、何度も再起動を繰り返さないようにする）
 - ウォッチドッグ 8秒。`loop()` が止まったら自動で再起動する
 
+**実装（ステップ3, `NetManager`）**
+
+| 状態 | 意味 | 次へ |
+|---|---|---|
+| NO CONFIG | `/wifi.txt` が空 | AP を登録すると SCANNING |
+| SCANNING | 非同期スキャン（`scanNetworks(true)`, 上限 8秒） | 登録済み SSID ごとに RSSI 最大の BSSID を候補にし、強い順に JOINING |
+| JOINING | `beginNoBlock(ssid, pass, bssid)`。**join の間は最大 5秒止まる**（arduino-pico の仕様。ウォッチドッグ 8秒より短くしている） | リンクあり → WAIT IP / 失敗 → 次の候補 |
+| WAIT IP | DHCP 待ち（止まらない, 上限 10秒） | CONNECTED / 失敗 → 次の候補 |
+| CONNECTED | 1秒ごとに状態、5秒ごとに RSSI | 切断 → RETRY WAIT |
+| RETRY WAIT | 候補が尽きた / 切断。5 → 10 → 30 → 60秒 待つ | SCANNING |
+
+- 同じ SSID の AP が複数あるときは、BSSID を指定して一番強い AP につなぐ
+- スキャンで見えない SSID（ステルス AP）は、見える候補が1つも無いときだけ BSSID なしで試す
+- 暗号化なしの AP（パスワード空）はパスワード nullptr で参加する
+- DHCP のホスト名は `bcr02-<工程コード>`（ルーターの一覧で見分ける）
+- 起動時は最大 30秒、または候補を一巡するまで待つ。つながらなくても運用画面へ進み、裏でつなぎ直す
+- `/wifi.txt` が変わったら（`wifi add` / `put wifi.txt`）すぐスキャンからやり直す
+- 10分の再起動は、AP が登録されているときだけ（未設定で再起動を繰り返さない）
+- コンソール: `wifi status`（状態・BSSID・RSSI・IP・再接続回数・最後のエラー）、`wifi scan`（周りの AP。`*` = 登録済み）、`wifi reconnect`
+
 ---
 
 ## 8. 画面（320x240 横向き, Adafruit GFX 標準フォント）
@@ -494,7 +514,7 @@ sequenceDiagram
 |---|---|---|
 | 1 | 骨組み・ピン定義・LED・LCD の表示 → **`ArduinoIDE` ブランチで作成済み（ビルド確認済み・実機未確認）** | 画面に何か表示され、LED が順に点灯する（確認手順は `BarCodeReader02/README.md` 4章） |
 | 2 | LittleFS の設定読書き・USB コンソール・押しボタンの役割 → **作成済み（ビルド確認済み・実機未確認）** | `show` / `set` / `wifi add` が使える |
-| 3 | Wi-Fi（最良 AP の選択・再接続・RSSI 表示） | AP の電源を落として再接続を確認 |
+| 3 | Wi-Fi（最良 AP の選択・再接続・RSSI 表示）→ **作成済み（ビルド確認済み・実機未確認）** | AP の電源を落として再接続を確認 |
 | 4 | Serial1 の受信・設定コード | `Set_PROCESS_42` と `WIFI:` の QR を読む |
 | 5 | TCP 送信（v2 の取り決め）＋ 現行サーバーとの接続試験 | task_file に登録される |
 | 6 | サーバー改修（スレッド化・応答コード・バインド変数）→ **kadoma_seisan `barcode_v2` で実装済み（DB は偽物で試験済み）** | 本番 DB で、複数台を同時に読んでも詰まらない |

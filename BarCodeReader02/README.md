@@ -29,6 +29,23 @@ Raspberry Pi Pico 2 W ＋ シリアルバーコードリーダー ＋ ILI9341 LC
 
 > MicroPython 版の `config.txt` / `ssid_list.txt` は引き継がれない（4.2 のコンソールで入れ直す）。
 
+## 3.5 開発ステップ3（Wi-Fi）の確認方法
+
+先に AP を登録しておく（`wifi add <SSID> <パスワード>` か `bcr_fs.py put wifi.txt`）。
+
+| 確認 | やり方 | 期待する動き |
+|---|---|---|
+| 起動時の接続 | 電源を入れる | 起動画面 `WiFi -55dBm`（緑）。運用画面の左上に電波の棒と RSSI、下の欄に `AP <SSID>`、LED1（緑）点灯 |
+| 最良 AP の選択 | AP を2つ登録して `wifi scan` | 一覧の `*` の中で一番強い AP につながる（`wifi status` で確認） |
+| 再接続 | AP の電源を切る → 1分ほどして入れる | 切断から1秒ほどで `AP retry 5s` → 10s → 30s → 60s と待ちながらやり直し、LED1 が点滅。AP が戻ればつながり直す |
+| すぐやり直す | 待ち中に `wifi reconnect` | 待たずにスキャンする |
+| 設定の反映 | `wifi add` で AP を追加 | 再起動しなくてもスキャンからやり直す |
+| 間違ったパスワード | わざと違うパスワードで登録 | 5秒ほどで `NG`、`wifi status` の last error に理由 |
+| 10分で再起動 | AP を切ったまま 10分 | 再起動する（AP 未登録のときは再起動しない） |
+
+ステータス行の色: -50 より強い 緑 / -60 まで 青 / -70 まで 黄 / それより弱い 赤。接続中は `...`。
+**join（AP への参加）の間は最大 5秒、画面とボタンが止まる**（arduino-pico の WiFi の仕様）。
+
 ## 4. 開発ステップ2（設定ファイル・コンソール・押しボタン）の確認方法
 
 ### 4.1 起動画面
@@ -150,6 +167,7 @@ python bcr_fs.py -p COM5 put config.txt         # Pico が複数つながって�
 |---|---|
 | `BarCodeReader02.ino` | setup()/loop()・状態遷移・押しボタンの動作・情報ページ・デモ表示 |
 | `AppConfig.{h,cpp}` | `/config.txt`・`/wifi.txt` の読書き（検証・既定値・安全な保存） |
+| `NetManager.{h,cpp}` | Wi-Fi（最良 AP の選択・再接続・RSSI・10分で再起動） |
 | `Console.{h,cpp}` | USB シリアルのコンソール（1行ずつのコマンド・`put` でファイル受信） |
 | `fs_sample/` | `/config.txt`・`/wifi.txt` のサンプル（`data/` にコピーして使う） |
 | `../tools/bcr_fs.py` | PC から FS へファイルを送るツール（USB シリアル） |
@@ -159,4 +177,4 @@ python bcr_fs.py -p COM5 put config.txt         # Pico が複数つながって�
 | `Leds.{h,cpp}` | 状態 LED（点灯・点滅・一定時間点灯を millis() で管理） |
 | `Ui.{h,cpp}` | LCD の画面（起動画面・運用画面・情報ページ。変わった欄だけ描き直す）・バックライト |
 
-以降のステップで NetManager / Sender / Scanner / BtKeyboard / OtaUpdater を追加する（仕様書 7.1）。
+以降のステップで Sender / Scanner / BtKeyboard / OtaUpdater を追加する（仕様書 7.1）。

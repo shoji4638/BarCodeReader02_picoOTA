@@ -3,6 +3,21 @@
 版数は `BarCodeReader02/Version.h` の `FW_VERSION`。新しいものを上に追加する。
 MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参照。
 
+## v1000 step3 — 2026-12-11（ブランチ ArduinoIDE）
+
+開発ステップ3：Wi-Fi。
+
+- NetManager（新規）: 非同期スキャン → 登録済み SSID の中で RSSI 最大の BSSID に接続 → DHCP 待ち（止めない）
+  - 失敗したら次の候補、尽きたら 5 → 10 → 30 → 60秒 待ってやり直し。切断は1秒ごとの確認で検出
+  - 接続中はスキャンしない。RSSI は 5秒ごと。10分つながらなければ再起動（AP 未登録時は除く）
+  - join は arduino-pico の仕様で最大 5秒止まるため、タイムアウトを 5秒（ウォッチドッグ 8秒未満）にした
+  - ステルス AP は、見える候補が無いときだけ試す。暗号化なしの AP に対応。ホスト名 `bcr02-<工程>`
+- .ino: 起動時に最大 30秒待つ（つながらなくても先へ進む）。ステータス行の電波表示・補助欄の `AP <SSID>` /
+  `AP retry Ns`・LED1（緑：点灯=接続, 点滅=接続中）。AP 一覧が変わるとすぐやり直す。ウォッチドッグは Wi-Fi の前から有効
+- Console: `wifi status` / `wifi scan` / `wifi reconnect`
+- 情報ページ: Wi-Fi の状態・SSID・RSSI・ch・IP・最後のエラー
+- 確認: BOARD_REV=100 / 0 の両方で警告なしでビルド（プログラム 474KB = 22%）。**実機での確認はまだ**
+
 ## v1000 step2（FS 転送）— 2026-12-11（ブランチ ArduinoIDE）
 
 - `fs_sample/config.txt`・`fs_sample/wifi.txt`：設定ファイルのサンプル（説明コメント付き。wifi はダミー）

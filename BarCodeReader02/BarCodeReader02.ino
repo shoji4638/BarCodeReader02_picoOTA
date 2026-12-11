@@ -11,7 +11,10 @@
 //    ・押しボタン（基板 V1.00）
 //        SW2=情報ページ（もう一度押すと戻る）  SW3=BT テスト（ステップ7で実装）
 //        SW4=明るさ 100→70→40→20%（保存する）  SW5=長押し（1.5秒）で再起動
-//    ・まだ Wi-Fi・リーダー・BT はつながない（デモ表示はコンソールの demo on で見られる）
+//  【開発ステップ3】Wi-Fi（NetManager）
+//    ・登録済み AP の中で電波が一番強いものにつなぐ。切れたら 5→10→30→60秒の間隔でつなぎ直す
+//    ・ステータス行に電波の強さ（5秒ごと）、LED1（緑）で接続状態、10分つながらなければ再起動
+//    ・まだリーダー・BT はつながない（デモ表示はコンソールの demo on で見られる）
 //
 //  【ボード設定（Arduino IDE → ツール）】
 //    ボード              : Raspberry Pi Pico 2W（arduino-pico / Earle F. Philhower 版）
@@ -27,6 +30,8 @@
 #include "Buttons.h"
 #include "AppConfig.h"
 #include "Console.h"
+#include "NetManager.h"
+#include <WiFi.h>
 
 // ---- 状態遷移（仕様書 7.2）。ステップ2では Boot → LoadConfig → Ready を使う ----
 enum class AppState : uint8_t { Boot, LoadConfig, NetConnect, OtaCheck, Updating, Ready, Process };
@@ -42,6 +47,8 @@ static void handleButtons();
 static void stepBacklight();
 static void showInfoPage();
 static void refreshMain();
+static void refreshStatusOnly();
+static void updateWifiLed();
 static void applyConfig(uint8_t mask);
 static bool appCommand(const String &cmd, const String &args);
 static void rebootNow(const char *why);
@@ -54,6 +61,7 @@ constexpr uint8_t  DEMO_STEPS       = 6;
 constexpr uint32_t DEMO_INTERVAL_MS = 3000;
 constexpr uint32_t WDT_TIMEOUT_MS   = 8000;    // loop() が 8秒止まったら再起動（仕様書 7.4）
 constexpr uint32_t INFO_PAGE_MS     = 20000;   // 情報ページは 20秒で運用画面へ戻る
+constexpr uint32_t BOOT_WIFI_WAIT_MS = 30000;  // 起動時に Wi-Fi を待つ上限（仕様書 7.2）
 static uint32_t g_pageAt = 0;
 
 static void printBanner() {
@@ -68,17 +76,47 @@ static void printBanner() {
 static StatusView realStatus() {
   StatusView st;
   st.process = g_cfg.processCode();
-  st.wifi    = WifiView::Off;   // ステップ3で実装
+  switch (g_net.state()) {
+    case NetState::NoConfig:  st.wifi = WifiView::Off; break;
+    case NetState::Connected: st.wifi = WifiView::Connected; st.rssi = g_net.rssi(); break;
+    default:                  st.wifi = WifiView::Connecting; break;
+  }
   st.bt      = BtView::Off;     // ステップ7で実装
   return st;
 }
 
 static String infoLine1() { return "SV " + g_cfg.serverHost() + ":" + String(g_cfg.serverPort()); }
 static String infoLine2() {
-  if (g_cfg.wifiCount() == 0) return "AP (no wifi)";
-  String s = "AP " + g_cfg.wifi(0).ssid;
-  if (g_cfg.wifiCount() > 1) s += " +" + String(g_cfg.wifiCount() - 1);
-  return s;
+  switch (g_net.state()) {
+    case NetState::NoConfig:  return "AP (no wifi)";
+    case NetState::Connected: return "AP " + g_net.ssid();
+    case NetState::Scanning:  return "AP scanning...";
+    case NetState::Joining:
+    case NetState::WaitIp:    return "AP > " + g_net.ssid();
+    case NetState::Backoff:   return "AP retry " + String((g_net.backoffLeftMs() + 999) / 1000) + "s";
+  }
+  return "";
+}
+
+// LED1（緑）：消灯=未設定 / 点灯=接続済み / 点滅(2Hz)=接続中・再接続待ち
+static void updateWifiLed() {
+  static NetState last = NetState::Backoff;
+  static bool first = true;
+  if (!first && last == g_net.state()) return;
+  first = false;
+  last = g_net.state();
+  if (g_demo) return;
+  switch (last) {
+    case NetState::NoConfig:  g_leds.set(LedId::Wifi, false); break;
+    case NetState::Connected: g_leds.set(LedId::Wifi, true);  break;
+    default:                  g_leds.blink(LedId::Wifi, 500); break;
+  }
+}
+
+// 状態行と補助情報だけ更新（情報ページ表示中は内容だけ覚える）
+static void refreshStatusOnly() {
+  Ui::setStatus(realStatus());
+  Ui::setInfo(infoLine1(), infoLine2());
 }
 
 static void refreshMain() {
@@ -90,7 +128,8 @@ static void refreshMain() {
 // 設定が変わったときの反映（mask は CfgGroup のビット。Console からも呼ばれる）
 static void applyConfig(uint8_t mask) {
   if (mask & CG_UI) Ui::setBacklight(g_cfg.lcdBacklight());
-  if (g_demo) return;   // デモ中は画面を書き換えない（demo off で戻る）
+  if (g_demo) { if (mask & CG_WIFI) g_net.restart(); return; }   // デモ中は画面を書き換えない（demo off で戻る）
+  if (mask & CG_WIFI) g_net.restart();      // AP 一覧が変わった：スキャンからやり直す
   if (mask & (CG_UI | CG_SERVER | CG_WIFI)) refreshMain();
   if (mask & (CG_BT | CG_OTA)) Ui::setResult(ResultKind::Info, "SET OK (next boot)");
 }
@@ -106,16 +145,20 @@ static void showInfoPage() {
   l[n++] = String("Board ") + (BOARD_REV == 100 ? "V1.00" : "PROTO") + "  L" + g_cfg.processCode();
   l[n++] = "SV   " + g_cfg.serverHost() + ":" + g_cfg.serverPort();
   l[n++] = "TO   conn " + String(g_cfg.connectTimeoutMs()) + " rep " + String(g_cfg.replyTimeoutMs());
-  l[n++] = "WiFi " + String(g_cfg.wifiCount()) + " AP" + (g_cfg.wifiCount() ? " " + g_cfg.wifi(0).ssid : "");
+  l[n++] = "WiFi " + String(NetManager::stateName(g_net.state())) + " (" + g_cfg.wifiCount() + " AP)";
+  if (g_net.connected())
+    l[n++] = " " + g_net.ssid() + " " + g_net.rssi() + "dBm ch" + g_net.channel();
+  else
+    l[n++] = " " + (g_net.lastError().length() ? g_net.lastError() : String("-"));
+  l[n++] = "IP   " + (g_net.connected() ? WiFi.localIP().toString() : String("-"));
   l[n++] = String("BT   ") + (g_cfg.btEnable() ? (g_cfg.btClassic() ? "classic " : "ble ") : "off ")
            + (g_cfg.btKeyCtrlR() ? "Ctrl+R" : "F5") + (g_cfg.btRefreshAlways() ? " all" : " ok");
-  l[n++] = String("OTA  ") + (g_cfg.otaEnable() ? "on" : "off") + "  SetCode " + (g_cfg.settingCodeEnable() ? "on" : "off");
-  l[n++] = String("LCD  ") + g_cfg.lcdBacklight() + "%";
+  l[n++] = String("OTA ") + (g_cfg.otaEnable() ? "on" : "off") + " Set " + (g_cfg.settingCodeEnable() ? "on" : "off")
+           + " LCD " + g_cfg.lcdBacklight() + "%";
   l[n++] = fsOk ? "FS   " + String((uint32_t)(fi.usedBytes / 1024)) + "/" + String((uint32_t)(fi.totalBytes / 1024)) + " KB"
                 : String("FS   NG");
   l[n++] = "Up   " + String(up / 3600) + "h" + String(up / 60 % 60) + "m" + String(up % 60) + "s";
-  l[n++] = "SW2: back";
-  Ui::infoPage("INFO", l, n);
+  Ui::infoPage("INFO          SW2: back", l, n);
   g_pageAt = millis();
 }
 
@@ -178,8 +221,10 @@ static void demoShow(uint8_t step) {
 static void demoStop() {
   g_demo = false;
   for (uint8_t i = 0; i < (uint8_t)LedId::Count; i++) g_leds.set((LedId)i, false);
+  if (g_net.connected()) g_leds.set(LedId::Wifi, true);
+  else if (g_net.state() != NetState::NoConfig) g_leds.blink(LedId::Wifi, 500);
   Ui::setCode("");
-  Ui::setResult(ResultKind::Info, "READY (step2)");
+  Ui::setResult(ResultKind::Info, "READY (step3)");
   refreshMain();
 }
 
@@ -330,8 +375,28 @@ void setup() {
   if (g_cfg.wifiCount()) Ui::bootResult(ResultKind::Ok, (String(g_cfg.wifiCount()) + " AP").c_str());
   else                   Ui::bootResult(ResultKind::Warn, "NONE");
 
+  // ---- Wi-Fi（ステップ3）。最大 30秒待つ。つながらなくても先へ進み、裏でつなぎ直す ----
+  rp2040.wdt_begin(WDT_TIMEOUT_MS);   // ここから先が止まったら再起動（join は最大5秒止まる）
+  g_state = AppState::NetConnect;
+  Ui::bootStep("WiFi");
+  g_net.begin();
+  if (g_net.state() == NetState::NoConfig) {
+    Ui::bootResult(ResultKind::Warn, "NO AP");
+  } else {
+    const uint32_t w0 = millis();
+    while (millis() - w0 < BOOT_WIFI_WAIT_MS) {
+      rp2040.wdt_reset();
+      g_leds.update();
+      g_net.update();
+      if (g_net.connected() || g_net.state() == NetState::Backoff) break;   // つながった / 候補を一巡した
+      delay(10);
+    }
+    if (g_net.connected()) Ui::bootResult(ResultKind::Ok, (String(g_net.rssi()) + "dBm").c_str());
+    else                   Ui::bootResult(ResultKind::Ng, "NG (retry)");
+  }
+  updateWifiLed();
+
   // 以降のステップで実装する項目
-  Ui::bootStep("WiFi");   Ui::bootResult(ResultKind::Info, "SKIP");
   Ui::bootStep("OTA");    Ui::bootResult(ResultKind::Info, "SKIP");
   Ui::bootStep("Reader"); Ui::bootResult(ResultKind::Info, "SKIP");
   Ui::bootStep("BT");     Ui::bootResult(ResultKind::Info, "SKIP");
@@ -339,12 +404,11 @@ void setup() {
 
   // ---- 運用画面 ----
   Ui::mainScreen();
-  Ui::setResult(ResultKind::Info, "READY (step2)");
+  Ui::setResult(ResultKind::Info, "READY (step3)");
   refreshMain();
   g_state = AppState::Ready;
 
   Console::begin(appCommand, applyConfig);
-  rp2040.wdt_begin(WDT_TIMEOUT_MS);
   Serial.println(F("ready.  help でコマンド一覧"));
   if (g_cfg.wifiCount() == 0) Serial.println(F("※ Wi-Fi が未登録です:  wifi add <ssid> <pass>"));
   Console::printPrompt();
@@ -355,6 +419,18 @@ void loop() {
   g_leds.update();
   Console::poll();
   handleButtons();
+
+  // ---- Wi-Fi ----
+  g_net.update();
+  updateWifiLed();
+  {
+    // 状態・RSSI が変わったとき、再接続待ちの残り秒数が変わったときに表示を更新
+    static uint32_t lastSec = 0;
+    const uint32_t sec = (g_net.backoffLeftMs() + 999) / 1000;
+    if ((g_net.takeChanged() || sec != lastSec) && !g_demo) refreshStatusOnly();
+    lastSec = sec;
+  }
+  if (g_net.rebootDue()) rebootNow("Wi-Fi 10分つながらない");
 
   if (Ui::pageActive() && millis() - g_pageAt >= INFO_PAGE_MS) refreshMain();
 

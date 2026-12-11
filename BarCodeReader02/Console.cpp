@@ -3,6 +3,7 @@
 // ============================================================
 #include "Console.h"
 #include "AppConfig.h"
+#include "NetManager.h"
 #include "Version.h"
 #include <LittleFS.h>
 
@@ -39,6 +40,9 @@ void printHelp() {
     "  defaults yes           全設定を既定値に戻して保存（Wi-Fi 一覧は残す）\n"
     "---- Wi-Fi ----\n"
     "  wifi list              登録済み AP の一覧\n"
+    "  wifi status            接続状態（SSID・RSSI・IP・再接続回数・最後のエラー）\n"
+    "  wifi scan              周りの AP を表示（* = 登録済み）\n"
+    "  wifi reconnect         待ち時間を飛ばしてすぐつなぎ直す\n"
     "  wifi add <ssid> <pass> 追加（同じ SSID は上書き）。空白を含むときは \"...\" で囲む\n"
     "  wifi del <n>           n 番目を削除（n は wifi list の番号）\n"
     "  wifi clear yes         すべて削除\n"
@@ -105,6 +109,9 @@ void cmdWifi(const String &args) {
       Serial.printf("  %u: %-32s %s\n", i + 1, g_cfg.wifi(i).ssid.c_str(), AppConfig::mask(g_cfg.wifi(i).pass).c_str());
     return;
   }
+  if (t[0] == "status") { g_net.printStatus(); return; }
+  if (t[0] == "scan")   { g_net.requestScanPrint(); return; }
+  if (t[0] == "reconnect") { Serial.println(F("つなぎ直します")); g_net.reconnectNow(); return; }
   if (t[0] == "add") {
     if (n < 2 || n > 3) { Serial.println(F("使い方: wifi add <ssid> <pass>（空白を含むときは \"...\"）")); return; }
     const String err = g_cfg.wifiAdd(t[1], n == 3 ? t[2] : String(""));
@@ -130,7 +137,7 @@ void cmdWifi(const String &args) {
     notify(CG_WIFI);
     return;
   }
-  Serial.println(F("使い方: wifi list | add <ssid> <pass> | del <n> | clear yes"));
+  Serial.println(F("使い方: wifi list | status | scan | reconnect | add <ssid> <pass> | del <n> | clear yes"));
 }
 
 String normPath(const String &p) { return p.startsWith("/") ? p : "/" + p; }

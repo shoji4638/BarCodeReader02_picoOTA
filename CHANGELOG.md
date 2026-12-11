@@ -3,6 +3,26 @@
 版数は `BarCodeReader02/Version.h` の `FW_VERSION`。新しいものを上に追加する。
 MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参照。
 
+## v1000 step2 — 2026-12-11（ブランチ ArduinoIDE）
+
+開発ステップ2：LittleFS の設定ファイル・USB シリアルコンソール・押しボタンの役割。
+
+- AppConfig（新規）: `/config.txt`（key=value, 15項目）と `/wifi.txt`（SSID,PASSWORD, 最大8件）の読書き
+  - 起動時に FS をマウント（壊れていれば初期化して `FORMAT` と表示）。設定が無ければ既定値で作る
+  - 値ごとに検証（数値の範囲・列挙値・文字数・URL の形）。不正な行は警告を出して既定値を使う
+  - 足りないキーは既定値でファイルに書き足す（版が上がってキーが増えたとき用）
+  - 保存は `.tmp` に書いてから rename（書込み中の電源断で設定が消えない）
+  - `lcd_backlight`（10〜100%）を追加
+- Console（新規）: 1行入力のコンソール。help / show / keys / get / set / defaults / wifi list|add|del|clear /
+  ls / df / cat / rm / format / info / demo / led / lcd / bl / reboot。`set` はすぐ画面・明るさに反映。
+  パスワードは表示時に伏字。ステップ1の1文字コマンドは廃止
+- 押しボタンの役割を決定: SW2=情報ページ / SW3=BT 試験（ステップ7で実装）/ SW4=明るさ（保存）/ SW5 長押し=再起動
+- Ui: 情報ページ（題名＋11行）。表示中に来た運用画面の変化は覚えておき、戻るときに描く
+- 起動画面に FS / Config / WiFi list の結果を表示。運用画面は設定の値（工程・サーバー・AP）を表示し、デモは `demo on` のときだけ
+- LED の色を記録: LED1 緑=WIFI / LED2 黄=CODE / LED3 青=NET / LED4 赤=ERROR（Pins.h・仕様書）
+- 仕様書: 4.1（lcd_backlight・保存方式）、5.2（コンソール）、8（情報ページ）、9（LED の色）、13、14（決定事項）を更新
+- 確認: BOARD_REV=100 / 0 の両方で警告なしでビルド（プログラム 440KB = 21%）。**実機での確認はまだ**
+
 ## v1000 step1（基板 V1.00 対応）— 2026-12-11（ブランチ ArduinoIDE）
 
 回路図 `hardware/BarCode_Reader_V100.pdf`（Rev V1.00, 2026-01-20）に合わせてピン配置を作り直した。

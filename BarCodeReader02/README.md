@@ -27,9 +27,60 @@ Raspberry Pi Pico 2 W ＋ シリアルバーコードリーダー ＋ ILI9341 LC
   または、エクスポートした `BarCodeReader02.ino.uf2` を、現れた `RP2350` ドライブにコピーする
 - 2回目以降: そのまま Arduino IDE の書込み
 
-> MicroPython 版の `config.txt` / `ssid_list.txt` は引き継がれない（設定はステップ2以降で入れ直す）。
+> MicroPython 版の `config.txt` / `ssid_list.txt` は引き継がれない（4.2 のコンソールで入れ直す）。
 
-## 4. 開発ステップ1（骨組み・LCD・LED）の確認方法
+## 4. 開発ステップ2（設定ファイル・コンソール・押しボタン）の確認方法
+
+### 4.1 起動画面
+
+LED・LCD の確認（ステップ1と同じ）のあと、起動画面に次の行が出る。
+
+| 行 | 表示 | 意味 |
+|---|---|---|
+| FS | OK / **FORMAT** / NG | LittleFS をマウントできた / 初めてなので初期化した / 失敗（既定値で動く） |
+| Config | OK / **NEW** / WARN n / NG(def) | 読めた / 無かったので既定値で作った / 不正な行が n 個（既定値を使用）/ FS が使えない |
+| WiFi list | n AP / NONE | `/wifi.txt` の登録数 |
+
+初めて書き込んだ基板では `FS FORMAT` → `Config NEW` → `WiFi list NONE` になるはず。2回目の起動からは `OK / OK`。
+
+### 4.2 USB シリアル コンソール（115200bps）
+
+Arduino IDE のシリアルモニタ（改行コードは「LF」か「CR+LF」）で、`> ` のあとにコマンドを打って Enter。
+
+```
+help                               … 一覧
+show                               … 全設定（パスワードは ****）
+set process_code 45                … 画面左上が L45 に変わる
+set server_host 10.16.1.99         … 下の欄が SV 10.16.1.99:12345 に変わる
+set server_port 99999              … NG: 範囲は 1〜65535（保存されない）
+wifi add Factory-AP-1 password123  … 追加（空白を含む SSID は "My AP" のように囲む）
+wifi list
+cat /config.txt                    … 保存されたファイルの中身
+cat /wifi.txt                      … パスワードは ****
+reboot                             … 再起動しても上の設定が残っていれば OK
+```
+
+確かめてほしいこと:
+
+1. `set` した値が画面にすぐ出る（工程コード・サーバー）
+2. 不正な値（範囲外・知らないキー）は `NG:` が出て、保存されない
+3. **再起動しても設定が残る**（起動画面が `Config OK` / `WiFi list 1 AP`）
+4. `defaults yes` で既定値に戻る（Wi-Fi 一覧は残る）
+
+### 4.3 押しボタン（基板 V1.00）
+
+| ボタン | 押す | 長押し（1.5秒） |
+|---|---|---|
+| SW2 (GP21) | **情報ページ**を表示。もう一度押すと運用画面へ（20秒でも戻る） | — |
+| SW3 (GP22) | BT 試験（ステップ7で実装。今は結果欄に `BT TEST: step7`） | — |
+| SW4 (GP26) | **明るさ** 100 → 70 → 40 → 20 → 100 %。`/config.txt` に保存され、再起動後も同じ明るさ | — |
+| SW5 (GP27) | 結果欄に `SW5 HOLD: REBOOT`（案内のみ） | **再起動** |
+
+### 4.4 LED（基板 V1.00）
+
+LED1 緑 = WIFI、LED2 黄 = CODE、LED3 青 = NET、LED4 赤 = ERROR（`led` コマンドで順に点灯）。
+
+## 5. 開発ステップ1（骨組み・LCD・LED）の確認方法（参考）
 
 電源を入れると、次の順に動けば OK。
 
@@ -37,8 +88,9 @@ Raspberry Pi Pico 2 W ＋ シリアルバーコードリーダー ＋ ILI9341 LC
 |---|---|---|
 | 1 | LED が 1個ずつ点灯（LED1 → LED2 → LED3 → LED4 → Pico の基板LED）→ 全点灯 → 全消灯 | 5個とも点く。順番が違えば知らせてください |
 | 2 | バックライトが点き、LCD が 赤 → 緑 → 青 → 白 → 黒 | 色が正しい（赤と青が逆なら知らせてください）。上下が逆なら `Pins.h` の `LCD_ROTATION` を 3 に |
-| 3 | 起動画面（題名・版数・LED OK / LCD OK / Board V1.00 / 残りは SKIP） | 文字が読める |
-| 4 | 運用画面のデモ（3秒ごとに 6種類を繰り返す） | 下表 |
+| 3 | 起動画面（題名・版数・LED OK / LCD OK / Board V1.00 …） | 文字が読める |
+
+ステップ2から、運用画面のデモはコンソールで `demo on` と打ったときだけ動く（`demo off` で止める）。
 
 | デモ | ステータス行 | コード欄 | 結果欄 | LED |
 |---|---|---|---|---|
@@ -49,38 +101,17 @@ Raspberry Pi Pico 2 W ＋ シリアルバーコードリーダー ＋ ILI9341 LC
 | 4 | WiFi 赤 -75 / BT - | Set_PROCESS_42 | 紺 SET PROCESS=42 | WiFi 点灯、基板LED 消灯 |
 | 5 | WiFi -- | 長いコード（3行で折返し、末尾 ~） | 赤 NG SERVER E9 (long text)（小さい文字） | ERROR 3秒点滅 |
 
-### 押しボタン（基板 V1.00。確認用の仮の動作）
-
-| ボタン | 押す | 長押し（1.5秒） |
-|---|---|---|
-| SW2 (GP21) | デモを次へ | 補助情報欄に「SW2 long press」 |
-| SW3 (GP22) | デモの自動切替 ON/OFF | 同上 |
-| SW4 (GP26) | LED の順次点灯 | 同上 |
-| SW5 (GP27) | バックライト 100 → 50 → 20 % | 同上 |
-
-押すと USB シリアルにも `SW2 pressed` などと出る。1回押して1回だけ反応すれば、チャタリング除去も OK。
-
-### USB シリアル（115200bps）のコマンド
-
-| キー | 動作 |
-|---|---|
-| `h` | ヘルプ |
-| `d` | デモの自動切替 ON/OFF |
-| `n` | デモを1つ進める |
-| `l` | LED の順次点灯をもう一度 |
-| `c` | LCD の色テストをもう一度 |
-| `b` | バックライト 100 → 50 → 20 % |
-| `r` | 再起動 |
-
-## 5. ファイル構成
+## 6. ファイル構成
 
 | ファイル | 内容 |
 |---|---|
-| `BarCodeReader02.ino` | setup()/loop()・状態遷移（ステップ1はデモ表示） |
+| `BarCodeReader02.ino` | setup()/loop()・状態遷移・押しボタンの動作・情報ページ・デモ表示 |
+| `AppConfig.{h,cpp}` | `/config.txt`・`/wifi.txt` の読書き（検証・既定値・安全な保存） |
+| `Console.{h,cpp}` | USB シリアルのコンソール（1行ずつのコマンド） |
 | `Version.h` | 版数（FW_VERSION = 1000〜） |
 | `Pins.h` | ピン定義（基板 V1.00 / 試作を `BOARD_REV` で切替）・LCD の SPI 速度と向き |
 | `Buttons.{h,cpp}` | 押しボタン SW2〜SW5（デバウンス 20ms、押した瞬間・長押しを1回だけ通知） |
 | `Leds.{h,cpp}` | 状態 LED（点灯・点滅・一定時間点灯を millis() で管理） |
-| `Ui.{h,cpp}` | LCD の画面（起動画面・運用画面。変わった欄だけ描き直す）・バックライト |
+| `Ui.{h,cpp}` | LCD の画面（起動画面・運用画面・情報ページ。変わった欄だけ描き直す）・バックライト |
 
-以降のステップで AppConfig / Console / NetManager / Sender / Scanner / BtKeyboard / OtaUpdater を追加する（仕様書 7.1）。
+以降のステップで NetManager / Sender / Scanner / BtKeyboard / OtaUpdater を追加する（仕様書 7.1）。

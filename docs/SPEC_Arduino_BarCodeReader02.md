@@ -83,10 +83,10 @@ PC のブラウザで開いている画面（乾燥炉履歴 `line_detail.php` �
 | GPIO | ネット名 | 機能 | ソフトでの名前 | 備考 |
 |---|---|---|---|---|
 | GP0 | T_IRQ | タッチ割込み | `PIN_T_IRQ` | v1.0 では使わない |
-| GP1 | LED1 (D1) | 状態 LED | `PIN_LED_WIFI` | Wi-Fi 状態 |
-| GP2 | LED2 (D2) | 状態 LED | `PIN_LED_CODE` | 読取処理中 |
-| GP3 | LED3 (D3) | 状態 LED | `PIN_LED_NET` | サーバー通信中 |
-| GP4 | LED4 (D4) | 状態 LED | `PIN_LED_ERROR` | エラー |
+| GP1 | LED1 (D1) | 状態 LED（緑） | `PIN_LED_WIFI` | Wi-Fi 状態 |
+| GP2 | LED2 (D2) | 状態 LED（黄） | `PIN_LED_CODE` | 読取処理中 |
+| GP3 | LED3 (D3) | 状態 LED（青） | `PIN_LED_NET` | サーバー通信中 |
+| GP4 | LED4 (D4) | 状態 LED（赤） | `PIN_LED_ERROR` | エラー |
 | GP5 | SD_CS | SD カード CS | `PIN_SD_CS` | v1.0 では使わない（起動時に High） |
 | GP6 | LCD_SCK | SPI0 SCK | `PIN_LCD_SCK` | |
 | GP7 | LCD_SDI | SPI0 TX (MOSI) | `PIN_LCD_MOSI` | |
@@ -103,10 +103,10 @@ PC のブラウザで開いている画面（乾燥炉履歴 `line_detail.php` �
 | GP18 | — | TP5 | — | 空き（試験用） |
 | GP19 | — | TP6 | — | 空き（試験用） |
 | GP20 | — | TP7 | — | 空き（試験用） |
-| GP21 | — | SW2 | `PIN_BTN1` | 押すと GND（内部プルアップ） |
-| GP22 | — | SW3 | `PIN_BTN2` | 同上 |
-| GP26 | — | SW4 | `PIN_BTN3` | 同上 |
-| GP27 | — | SW5 | `PIN_BTN4` | 同上 |
+| GP21 | — | SW2 | `PIN_BTN1` | 押すと GND（内部プルアップ）。**情報ページ** |
+| GP22 | — | SW3 | `PIN_BTN2` | 同上。**BT 試験**（更新キーを1回送る） |
+| GP26 | — | SW4 | `PIN_BTN3` | 同上。**明るさ** 100→70→40→20%（保存） |
+| GP27 | — | SW5 | `PIN_BTN4` | 同上。**長押し（1.5秒）で再起動** |
 | GP28 | — | 未接続 | — | |
 | (CYW43) | — | 基板 LED | `LED_BUILTIN` | **BT 状態**（点滅＝接続待ち, 点灯＝接続済み） |
 
@@ -165,9 +165,13 @@ bt_refresh_delay_ms=0      # 返信を受けてから更新キーを送るまで
 ota_enable=1
 ota_url=https://github.com/shoji4638/BarCodeReader02_picoOTA/releases/latest/download/
 setting_code_enable=1      # 0: 設定バーコードを受け付けない（いたずら対策）
+lcd_backlight=100          # LCD の明るさ 10〜100 [%]（SW4 で変えると保存される）
 ```
 
-- 知らないキーは無視し、警告をログに出す
+- 知らないキーは無視し、警告をログに出す（起動画面の Config 行に `WARN n`）
+- 足りないキー（版が上がって増えたキー）は既定値を使い、ファイルにも書き足す
+- 保存は `config.txt.tmp` に書いてから rename で置き換える（書込み中に電源が切れても元のファイルが残る）
+- `#` は行頭か、空白の直後にあるときだけコメントの始まりとみなす（値の中の `#` はそのまま）
 - 値の検証: `process_code` は数字2桁、`server_port` は 1〜65535、`bt_type` などは列挙値のどれか。不正な値は既定値に戻して警告を出す
 
 ### 4.2 `/wifi.txt`（現行の `ssid_list.txt` と同じ形式）
@@ -178,6 +182,7 @@ Factory-AP-2,password2
 ```
 
 - **最初の `,` で分ける**（パスワードに `,` を含めてもよい。SSID には `,` を使えない）
+- 行頭が `#` の行はコメント
 - 最大 8 件。起動時にスキャンし、登録済みの中で RSSI が最大の AP に接続する（現行と同じ）
 
 > 注意: MicroPython と Arduino では FS の配置が異なるため、現行端末の `ssid_list.txt` / `config.txt` は引き継げない。初回の書込み後に 5章の方法で設定し直す。
@@ -209,17 +214,26 @@ FS 上のファイルは次の3通りで書き換えられる。どれで変更�
 - 処理後、画面に「設定変更: …」を緑で3秒表示する。不正な形式なら赤で「設定エラー」
 - `setting_code_enable=0` のときは、上記のコードも通常データとして扱う
 
-### 5.2 USB シリアルコンソール（115200bps, 保守用）
+### 5.2 USB シリアルコンソール（115200bps, 保守用）→ ステップ2で実装
+
+1行ずつ入力して Enter で実行（BackSpace 可）。空白を含む SSID などは `"..."` で囲む。
 
 | コマンド | 動作 |
 |---|---|
 | `help` | コマンド一覧 |
-| `show` | 全設定を表示（パスワードは伏字） |
-| `set <key> <value>` | `/config.txt` の値を変更 |
-| `wifi list` / `wifi add <ssid> <pass>` / `wifi del <n>` | Wi-Fi 設定の操作 |
-| `cat <file>` / `rm <file>` | ファイルの表示・削除 |
-| `ota` / `reboot` | OTA 確認 / 再起動 |
-| `scan <text>` | バーコードを読んだときと同じ処理を行う（試験用） |
+| `show` | 全設定と Wi-Fi 一覧を表示（パスワードは伏字） |
+| `keys` | 設定キーの一覧と説明 |
+| `get <key>` | 1つの値を表示 |
+| `set <key> <value>` | 値を検証して `/config.txt` に保存し、すぐ反映（画面・明るさ・送信先） |
+| `defaults yes` | 全設定を既定値に戻す（Wi-Fi 一覧は残す） |
+| `wifi list` / `wifi add <ssid> <pass>` / `wifi del <n>` / `wifi clear yes` | Wi-Fi 設定の操作 |
+| `ls` / `df` / `cat <file>` / `rm <file>` | ファイルの一覧・容量・表示・削除（`cat /wifi.txt` はパスワードを伏字） |
+| `format yes` | FS の初期化 |
+| `info` | 情報ページを LCD に表示（SW2 と同じ） |
+| `demo on\|off\|next` / `led` / `lcd` / `bl <10-100>` | 画面のデモ・LED テスト・色テスト・明るさ（一時的） |
+| `reboot` | 再起動 |
+| `ota` | OTA 確認（ステップ8） |
+| `scan <text>` | バーコードを読んだときと同じ処理を行う（試験用, ステップ4） |
 
 ### 5.3 Arduino IDE の LittleFS アップロード
 
@@ -330,6 +344,7 @@ stateDiagram-v2
 - 漢字は使わない（標準フォントは ASCII のみ）。実際の表示は「OK SEIBAN」「NO ORDER」等の英字。日本語が必要になったら別途フォントを検討する
 - RSSI の色は現行と同じ（> -50 緑, > -60 青, > -70 黄, それ以下 赤）
 - 起動中は、手順ごとの進み具合（FS → Wi-Fi スキャン → 接続 → OTA）を1行ずつ表示する
+- **情報ページ**（SW2 / コンソール `info`）: 版数・基板・工程・サーバー・タイムアウト・Wi-Fi・BT・OTA・明るさ・FS 使用量・稼働時間を1画面に表示。SW2 をもう一度押すか 20秒で運用画面に戻る。表示中に届いた運用画面の変化は覚えておき、戻るときにまとめて描く
 
 ---
 
@@ -337,10 +352,10 @@ stateDiagram-v2
 
 | LED | 消灯 | 点灯 | 点滅 |
 |---|---|---|---|
-| LED_WIFI (LED1, GP1) | Wi-Fi 未設定 | 接続済み | 接続中・再接続中（2Hz） |
-| LED_CODE (LED2, GP2) | 待機 | 読取処理中 | — |
-| LED_NET (LED3, GP3) | 待機 | サーバーと通信中 | — |
-| LED_ERROR (LED4, GP4) | 正常 | エラー（3秒） | OTA 失敗・設定ファイル異常（1Hz, 10秒） |
+| LED_WIFI (LED1 緑, GP1) | Wi-Fi 未設定 | 接続済み | 接続中・再接続中（2Hz） |
+| LED_CODE (LED2 黄, GP2) | 待機 | 読取処理中 | — |
+| LED_NET (LED3 青, GP3) | 待機 | サーバーと通信中 | — |
+| LED_ERROR (LED4 赤, GP4) | 正常 | エラー（3秒） | OTA 失敗・設定ファイル異常（1Hz, 10秒） |
 | LED_BUILTIN | BT 無効 | BT 接続済み | ペアリング待ち（1Hz） |
 
 ---
@@ -463,7 +478,7 @@ sequenceDiagram
 | Step | 内容 | 確認方法 |
 |---|---|---|
 | 1 | 骨組み・ピン定義・LED・LCD の表示 → **`ArduinoIDE` ブランチで作成済み（ビルド確認済み・実機未確認）** | 画面に何か表示され、LED が順に点灯する（確認手順は `BarCodeReader02/README.md` 4章） |
-| 2 | LittleFS の設定読書き・USB コンソール | `show` / `set` / `wifi add` が使える |
+| 2 | LittleFS の設定読書き・USB コンソール・押しボタンの役割 → **作成済み（ビルド確認済み・実機未確認）** | `show` / `set` / `wifi add` が使える |
 | 3 | Wi-Fi（最良 AP の選択・再接続・RSSI 表示） | AP の電源を落として再接続を確認 |
 | 4 | Serial1 の受信・設定コード | `Set_PROCESS_42` と `WIFI:` の QR を読む |
 | 5 | TCP 送信（v2 の取り決め）＋ 現行サーバーとの接続試験 | task_file に登録される |
@@ -478,5 +493,6 @@ sequenceDiagram
 
 1. ブラウザ更新を受ける PC と画面（ラインごとに `line_detail.php?line=4X` でよいか）
 2. kadoma_seisan の `barcode_v2` を `kansou` にマージする時期（もう一方の Claude Code セッションと調整）
-3. 押しボタン SW2〜SW5 の役割（案: SW2=情報表示 / SW3=BT 試験（更新キー送信） / SW4=明るさ / SW5 長押し=再起動 など）
-4. LED1〜LED4 の割り当て（今は 1=WIFI, 2=CODE, 3=NET, 4=ERROR。LED の色が決まっていれば合わせる）
+
+（決定済み 2026-12-11: 押しボタン SW2=情報ページ / SW3=BT 試験 / SW4=明るさ / SW5 長押し=再起動、
+LED1 緑=WIFI / LED2 黄=CODE / LED3 青=NET / LED4 赤=ERROR）

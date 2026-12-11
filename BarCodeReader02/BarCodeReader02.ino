@@ -5,12 +5,13 @@
 //  変更履歴 : CHANGELOG.md
 //
 //  【開発ステップ1】骨組み・LCD・LED
-//    ・起動時に LED を1個ずつ順に点灯 → LCD の色テスト → 起動画面 → 運用画面
-//    ・まだ Wi-Fi・リーダー・BT はつながない。運用画面はデモ表示で確かめる
-//    ・基板 V1.00 の押しボタンは、確認用に仮の動作を割り当てている（本来の役割は後のステップで決める）
-//        SW2=デモを次へ  SW3=デモ ON/OFF  SW4=LED テスト  SW5=バックライト 100→50→20%
-//        長押し（1.5秒）は補助情報欄に表示するだけ
-//    ・USB シリアル（115200bps）で簡単なコマンドを受け付ける（h でヘルプ）
+//  【開発ステップ2】LittleFS の設定ファイル（/config.txt, /wifi.txt）と USB シリアルコンソール
+//    ・起動時に FS をマウントして設定を読む（無ければ既定値で作る）
+//    ・USB シリアル（115200bps）のコンソールで設定を見る・変える（help で一覧）
+//    ・押しボタン（基板 V1.00）
+//        SW2=情報ページ（もう一度押すと戻る）  SW3=BT テスト（ステップ7で実装）
+//        SW4=明るさ 100→70→40→20%（保存する）  SW5=長押し（1.5秒）で再起動
+//    ・まだ Wi-Fi・リーダー・BT はつながない（デモ表示はコンソールの demo on で見られる）
 //
 //  【ボード設定（Arduino IDE → ツール）】
 //    ボード              : Raspberry Pi Pico 2W（arduino-pico / Earle F. Philhower 版）
@@ -18,58 +19,110 @@
 //    IP/Bluetooth Stack  : IPv4 + Bluetooth
 //  【ライブラリ】Adafruit GFX Library, Adafruit ILI9341（Adafruit BusIO も一緒に入る）
 // ============================================================
+#include <LittleFS.h>
 #include "Version.h"
 #include "Pins.h"
 #include "Leds.h"
 #include "Ui.h"
 #include "Buttons.h"
+#include "AppConfig.h"
+#include "Console.h"
 
-// ---- 状態遷移（仕様書 7.2）。ステップ1では Boot → Ready だけを使う ----
+// ---- 状態遷移（仕様書 7.2）。ステップ2では Boot → LoadConfig → Ready を使う ----
 enum class AppState : uint8_t { Boot, LoadConfig, NetConnect, OtaCheck, Updating, Ready, Process };
 static AppState g_state = AppState::Boot;
 
 static Leds    g_leds;
 static Buttons g_btns;
-static uint8_t g_backlight = 100;   // バックライト [%]
 
 // 関数宣言（Arduino IDE の自動生成に頼らず明示する。static 関数の自動生成は環境によって誤るため）
 static void printBanner();
-static void printHelp();
 static void demoShow(uint8_t step);
-static void handleConsole();
 static void handleButtons();
-static void cycleBacklight();
+static void stepBacklight();
+static void showInfoPage();
+static void refreshMain();
+static void applyConfig(uint8_t mask);
+static bool appCommand(const String &cmd, const String &args);
+static void rebootNow(const char *why);
 
-// ---- デモ表示（ステップ1の確認用。以降のステップで実処理に置き換える） ----
-static bool     g_demo     = true;
+// ---- デモ表示（画面の確認用。コンソールの demo on/off/next で操作） ----
+static bool     g_demo     = false;
 static uint8_t  g_demoStep = 0;
 static uint32_t g_demoAt   = 0;
+constexpr uint8_t  DEMO_STEPS       = 6;
 constexpr uint32_t DEMO_INTERVAL_MS = 3000;
-constexpr uint32_t WDT_TIMEOUT_MS   = 8000;   // loop() が 8秒止まったら再起動（仕様書 7.4）
+constexpr uint32_t WDT_TIMEOUT_MS   = 8000;    // loop() が 8秒止まったら再起動（仕様書 7.4）
+constexpr uint32_t INFO_PAGE_MS     = 20000;   // 情報ページは 20秒で運用画面へ戻る
+static uint32_t g_pageAt = 0;
 
 static void printBanner() {
   Serial.println();
   Serial.println(F("========================================"));
   Serial.printf("%s  Arduino v%d %s\n", FW_NAME, FW_VERSION, FW_STAGE);
-  Serial.printf("build: %s %s\n", __DATE__, __TIME__);
+  Serial.printf("build: %s %s  board: %s\n", __DATE__, __TIME__, BOARD_REV == 100 ? "V1.00" : "PROTO");
   Serial.println(F("========================================"));
 }
 
-static void printHelp() {
-  Serial.println(F("commands:"));
-  Serial.println(F("  h  ... help"));
-  Serial.println(F("  d  ... demo on/off"));
-  Serial.println(F("  n  ... demo next step"));
-  Serial.println(F("  l  ... LED self test"));
-  Serial.println(F("  c  ... LCD color test"));
-  Serial.println(F("  b  ... backlight 100 -> 50 -> 20 %"));
-  Serial.println(F("  r  ... reboot"));
+// ---- 運用画面を「今の本当の状態」で描く ----------------------------
+static StatusView realStatus() {
+  StatusView st;
+  st.process = g_cfg.processCode();
+  st.wifi    = WifiView::Off;   // ステップ3で実装
+  st.bt      = BtView::Off;     // ステップ7で実装
+  return st;
 }
 
-// 運用画面のデモ：3秒ごとに表示を切り替え、結果の色・LED の動きを確かめる
+static String infoLine1() { return "SV " + g_cfg.serverHost() + ":" + String(g_cfg.serverPort()); }
+static String infoLine2() {
+  if (g_cfg.wifiCount() == 0) return "AP (no wifi)";
+  String s = "AP " + g_cfg.wifi(0).ssid;
+  if (g_cfg.wifiCount() > 1) s += " +" + String(g_cfg.wifiCount() - 1);
+  return s;
+}
+
+static void refreshMain() {
+  Ui::setStatus(realStatus());
+  Ui::setInfo(infoLine1(), infoLine2());
+  if (Ui::pageActive()) Ui::mainScreen();
+}
+
+// 設定が変わったときの反映（mask は CfgGroup のビット。Console からも呼ばれる）
+static void applyConfig(uint8_t mask) {
+  if (mask & CG_UI) Ui::setBacklight(g_cfg.lcdBacklight());
+  if (g_demo) return;   // デモ中は画面を書き換えない（demo off で戻る）
+  if (mask & (CG_UI | CG_SERVER | CG_WIFI)) refreshMain();
+  if (mask & (CG_BT | CG_OTA)) Ui::setResult(ResultKind::Info, "SET OK (next boot)");
+}
+
+// ---- 情報ページ（SW2 / コンソール info） ----------------------------
+static void showInfoPage() {
+  FSInfo fi{};
+  const bool fsOk = g_cfg.fsReady() && LittleFS.info(fi);
+  const uint32_t up = millis() / 1000;
+  String l[11];
+  uint8_t n = 0;
+  l[n++] = String("FW   v") + FW_VERSION + " " + FW_STAGE;
+  l[n++] = String("Board ") + (BOARD_REV == 100 ? "V1.00" : "PROTO") + "  L" + g_cfg.processCode();
+  l[n++] = "SV   " + g_cfg.serverHost() + ":" + g_cfg.serverPort();
+  l[n++] = "TO   conn " + String(g_cfg.connectTimeoutMs()) + " rep " + String(g_cfg.replyTimeoutMs());
+  l[n++] = "WiFi " + String(g_cfg.wifiCount()) + " AP" + (g_cfg.wifiCount() ? " " + g_cfg.wifi(0).ssid : "");
+  l[n++] = String("BT   ") + (g_cfg.btEnable() ? (g_cfg.btClassic() ? "classic " : "ble ") : "off ")
+           + (g_cfg.btKeyCtrlR() ? "Ctrl+R" : "F5") + (g_cfg.btRefreshAlways() ? " all" : " ok");
+  l[n++] = String("OTA  ") + (g_cfg.otaEnable() ? "on" : "off") + "  SetCode " + (g_cfg.settingCodeEnable() ? "on" : "off");
+  l[n++] = String("LCD  ") + g_cfg.lcdBacklight() + "%";
+  l[n++] = fsOk ? "FS   " + String((uint32_t)(fi.usedBytes / 1024)) + "/" + String((uint32_t)(fi.totalBytes / 1024)) + " KB"
+                : String("FS   NG");
+  l[n++] = "Up   " + String(up / 3600) + "h" + String(up / 60 % 60) + "m" + String(up % 60) + "s";
+  l[n++] = "SW2: back";
+  Ui::infoPage("INFO", l, n);
+  g_pageAt = millis();
+}
+
+// ---- デモ表示：運用画面の色・LED の動きを確かめる -------------------
 static void demoShow(uint8_t step) {
   StatusView st;
-  st.process = "42";
+  st.process = g_cfg.processCode();
   switch (step) {
     case 0:   // 製番 OK
       st.wifi = WifiView::Connected; st.rssi = -48; st.bt = BtView::Connected;
@@ -118,48 +171,84 @@ static void demoShow(uint8_t step) {
       break;
   }
   Ui::setStatus(st);
-  Ui::setInfo("SV 10.16.1.41:12345", "AP (demo) step " + String(step));
+  Ui::setInfo(infoLine1(), "DEMO step " + String(step));
   Serial.printf("demo step %u\n", step);
 }
 
-static void handleConsole() {
-  while (Serial.available()) {
-    const char c = Serial.read();
-    switch (c) {
-      case 'h': printHelp(); break;
-      case 'd':
-        g_demo = !g_demo;
-        Serial.printf("demo %s\n", g_demo ? "on" : "off");
-        break;
-      case 'n':
-        g_demoStep = (g_demoStep + 1) % 6;
-        demoShow(g_demoStep);
-        g_demoAt = millis();
-        break;
-      case 'l':
-        rp2040.wdt_reset();
-        g_leds.selfTest();
-        break;
-      case 'c':
-        rp2040.wdt_reset();
-        Ui::colorTest();
-        Ui::mainScreen();
-        break;
-      case 'b': cycleBacklight(); break;
-      case 'r':
-        Serial.println(F("reboot"));
-        delay(100);
-        rp2040.reboot();
-        break;
-      default: break;   // 改行などは無視
-    }
-  }
+static void demoStop() {
+  g_demo = false;
+  for (uint8_t i = 0; i < (uint8_t)LedId::Count; i++) g_leds.set((LedId)i, false);
+  Ui::setCode("");
+  Ui::setResult(ResultKind::Info, "READY (step2)");
+  refreshMain();
 }
 
-static void cycleBacklight() {
-  g_backlight = g_backlight == 100 ? 50 : g_backlight == 50 ? 20 : 100;
-  Ui::setBacklight(g_backlight);
-  Serial.printf("backlight %u%%\n", g_backlight);
+// ---- 本体側のコンソールコマンド（Console から呼ばれる） ---------------
+static bool appCommand(const String &cmd, const String &args) {
+  if (cmd == "info") {
+    showInfoPage();
+    Serial.println(F("情報ページを表示（SW2 か info でもう一度 → 戻る）"));
+    return true;
+  }
+  if (cmd == "back") { refreshMain(); return true; }
+  if (cmd == "demo") {
+    if (args == "on" || args == "") {
+      g_demo = true;
+      if (Ui::pageActive()) Ui::mainScreen();
+      demoShow(g_demoStep);
+      g_demoAt = millis();
+    } else if (args == "off") {
+      demoStop();
+    } else if (args == "next") {
+      if (Ui::pageActive()) Ui::mainScreen();
+      g_demoStep = (g_demoStep + 1) % DEMO_STEPS;
+      demoShow(g_demoStep);
+      g_demoAt = millis();
+    } else {
+      Serial.println(F("使い方: demo on|off|next"));
+    }
+    Serial.printf("demo %s\n", g_demo ? "on" : "off");
+    return true;
+  }
+  if (cmd == "led") { rp2040.wdt_reset(); g_leds.selfTest(); return true; }
+  if (cmd == "lcd") {
+    rp2040.wdt_reset();
+    Ui::colorTest();
+    Ui::mainScreen();
+    return true;
+  }
+  if (cmd == "bl") {
+    const long v = args.toInt();
+    if (v < 10 || v > 100) { Serial.println(F("使い方: bl <10-100>（保存は set lcd_backlight）")); return true; }
+    Ui::setBacklight((uint8_t)v);
+    Serial.printf("backlight %ld%%（一時的）\n", v);
+    return true;
+  }
+  if (cmd == "reboot") { rebootNow("console"); return true; }
+  return false;
+}
+
+static void rebootNow(const char *why) {
+  Serial.printf("reboot (%s)\n", why);
+  Ui::mainScreen();
+  Ui::setResult(ResultKind::Info, "REBOOT...");
+  g_leds.allOff();
+  Serial.flush();
+  delay(300);
+  rp2040.reboot();
+}
+
+// SW4：明るさを 100 → 70 → 40 → 20 → 100 … と変えて保存する
+static void stepBacklight() {
+  const uint8_t cur = g_cfg.lcdBacklight();
+  const uint8_t next = cur > 70 ? 70 : cur > 40 ? 40 : cur > 20 ? 20 : 100;
+  uint8_t mask = 0;
+  g_cfg.set(CfgKey::LcdBacklight, String(next), &mask);
+  const bool saved = g_cfg.save();
+  Ui::setBacklight(next);
+  Serial.printf("backlight %u%% %s\n", next, saved ? "(saved)" : "(NOT saved)");
+  if (!Ui::pageActive()) Ui::setInfo("LCD " + String(next) + "%" + (saved ? "" : " (not saved)"), infoLine2());
+  g_pageAt = millis();
 }
 
 static void handleButtons() {
@@ -169,29 +258,26 @@ static void handleButtons() {
     if (g_btns.wasPressed(id)) {
       Serial.printf("%s pressed\n", Buttons::name(id));
       switch (id) {
-        case BtnId::Btn1:   // SW2：デモを次へ
-          g_demoStep = (g_demoStep + 1) % 6;
-          demoShow(g_demoStep);
-          g_demoAt = millis();
+        case BtnId::Btn1:   // SW2：情報ページ ⇔ 運用画面
+          if (Ui::pageActive()) refreshMain(); else showInfoPage();
           break;
-        case BtnId::Btn2:   // SW3：デモ ON/OFF
-          g_demo = !g_demo;
-          Ui::setInfo(String("SW3 demo ") + (g_demo ? "ON" : "OFF"), "");
+        case BtnId::Btn2:   // SW3：BT テスト（ステップ7で実装）
+          if (Ui::pageActive()) refreshMain();
+          Ui::setResult(ResultKind::Info, "BT TEST: step7");
           break;
-        case BtnId::Btn3:   // SW4：LED テスト
-          rp2040.wdt_reset();
-          g_leds.selfTest();
+        case BtnId::Btn3:   // SW4：明るさ
+          stepBacklight();
           break;
-        case BtnId::Btn4:   // SW5：バックライト
-          cycleBacklight();
-          Ui::setInfo("SW5 backlight " + String(g_backlight) + "%", "");
+        case BtnId::Btn4:   // SW5：短く押したときは案内だけ
+          if (Ui::pageActive()) refreshMain();
+          Ui::setResult(ResultKind::Info, "SW5 HOLD: REBOOT");
           break;
         default: break;
       }
     }
     if (g_btns.wasLongPressed(id)) {
       Serial.printf("%s long press\n", Buttons::name(id));
-      Ui::setInfo(String(Buttons::name(id)) + " long press", "");
+      if (id == BtnId::Btn4) rebootNow("SW5 long press");
     }
   }
 }
@@ -215,38 +301,66 @@ void setup() {
   Ui::colorTest();
   Ui::bootScreen();
 
-  Ui::bootStep("LED");       Ui::bootResult(ResultKind::Ok,   "OK");
-  Ui::bootStep("LCD");       Ui::bootResult(ResultKind::Ok,   "OK");
-  Ui::bootStep("Board");     Ui::bootResult(ResultKind::Info, BOARD_REV == 100 ? "V1.00" : "PROTO");
-  // 以降のステップで実装する項目（起動手順の見た目を確かめるため、今は SKIP と表示）
-  Ui::bootStep("FS config"); Ui::bootResult(ResultKind::Info, "SKIP");
-  Ui::bootStep("WiFi");      Ui::bootResult(ResultKind::Info, "SKIP");
-  Ui::bootStep("OTA");       Ui::bootResult(ResultKind::Info, "SKIP");
-  Ui::bootStep("Reader");    Ui::bootResult(ResultKind::Info, "SKIP");
-  Ui::bootStep("BT");        Ui::bootResult(ResultKind::Info, "SKIP");
+  Ui::bootStep("LED");    Ui::bootResult(ResultKind::Ok,   "OK");
+  Ui::bootStep("LCD");    Ui::bootResult(ResultKind::Ok,   "OK");
+  Ui::bootStep("Board");  Ui::bootResult(ResultKind::Info, BOARD_REV == 100 ? "V1.00" : "PROTO");
+
+  // ---- FS と設定（ステップ2） ----
+  g_state = AppState::LoadConfig;
+  Ui::bootStep("FS");
+  switch (g_cfg.mountFs()) {
+    case AppConfig::FsResult::Ok:        Ui::bootResult(ResultKind::Ok,   "OK");     break;
+    case AppConfig::FsResult::Formatted: Ui::bootResult(ResultKind::Warn, "FORMAT"); break;
+    default:                             Ui::bootResult(ResultKind::Ng,   "NG");     break;
+  }
+  Ui::bootStep("Config");
+  switch (g_cfg.load()) {
+    case AppConfig::LoadResult::Ok:      Ui::bootResult(ResultKind::Ok,   "OK");  break;
+    case AppConfig::LoadResult::Created: Ui::bootResult(ResultKind::Warn, "NEW"); break;
+    case AppConfig::LoadResult::Warning: {
+      uint8_t n = 1;
+      for (char c : g_cfg.warnings()) if (c == '\n') n++;
+      Ui::bootResult(ResultKind::Warn, ("WARN " + String(n)).c_str());
+      break;
+    }
+    default:                             Ui::bootResult(ResultKind::Ng,   "NG(def)"); break;
+  }
+  Ui::setBacklight(g_cfg.lcdBacklight());
+  Ui::bootStep("WiFi list");
+  if (g_cfg.wifiCount()) Ui::bootResult(ResultKind::Ok, (String(g_cfg.wifiCount()) + " AP").c_str());
+  else                   Ui::bootResult(ResultKind::Warn, "NONE");
+
+  // 以降のステップで実装する項目
+  Ui::bootStep("WiFi");   Ui::bootResult(ResultKind::Info, "SKIP");
+  Ui::bootStep("OTA");    Ui::bootResult(ResultKind::Info, "SKIP");
+  Ui::bootStep("Reader"); Ui::bootResult(ResultKind::Info, "SKIP");
+  Ui::bootStep("BT");     Ui::bootResult(ResultKind::Info, "SKIP");
   delay(1500);
 
   // ---- 運用画面 ----
   Ui::mainScreen();
-  Ui::setInfo("SV (not set)", "AP (not set)");
+  Ui::setResult(ResultKind::Info, "READY (step2)");
+  refreshMain();
   g_state = AppState::Ready;
-  demoShow(g_demoStep);
-  g_demoAt = millis();
 
+  Console::begin(appCommand, applyConfig);
   rp2040.wdt_begin(WDT_TIMEOUT_MS);
-  printHelp();
-  Serial.println(F("ready"));
+  Serial.println(F("ready.  help でコマンド一覧"));
+  if (g_cfg.wifiCount() == 0) Serial.println(F("※ Wi-Fi が未登録です:  wifi add <ssid> <pass>"));
+  Console::printPrompt();
 }
 
 void loop() {
   rp2040.wdt_reset();
   g_leds.update();
-  handleConsole();
+  Console::poll();
   handleButtons();
 
-  if (g_state == AppState::Ready && g_demo && millis() - g_demoAt >= DEMO_INTERVAL_MS) {
+  if (Ui::pageActive() && millis() - g_pageAt >= INFO_PAGE_MS) refreshMain();
+
+  if (g_state == AppState::Ready && g_demo && !Ui::pageActive() && millis() - g_demoAt >= DEMO_INTERVAL_MS) {
     g_demoAt = millis();
-    g_demoStep = (g_demoStep + 1) % 6;
+    g_demoStep = (g_demoStep + 1) % DEMO_STEPS;
     demoShow(g_demoStep);
   }
 }

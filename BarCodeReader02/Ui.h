@@ -51,6 +51,12 @@ namespace Ui {
   void setResult(ResultKind kind, const String &text);
   void setInfo(const String &line1, const String &line2);
 
+  // ---- 情報ページ（SW2 / コンソール info）--------------------------
+  // 題名＋最大11行（文字サイズ2, 26文字）。表示中も set〜 は内容だけ覚え、
+  // mainScreen() で運用画面へ戻すときにまとめて描く
+  void infoPage(const String &title, const String lines[], uint8_t n);
+  bool pageActive();
+
   // RSSI → 表示色（> -50 緑, > -60 青, > -70 黄, それ以下 赤。MicroPython 版と同じ）
   uint16_t rssiColor(int rssi);
 }

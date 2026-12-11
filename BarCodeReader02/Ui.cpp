@@ -42,6 +42,7 @@ ResultKind  curKind = ResultKind::None;
 String      curResult;
 String      curInfo1, curInfo2;
 int16_t     bootY = 0;
+bool        pageShown = false;   // 情報ページ表示中は運用画面の欄を描かない（内容だけ覚える）
 
 // 文字列を枠の中に描く（枠を背景色で塗ってから）
 void textAt(int16_t x, int16_t y, const String &s, uint8_t size, uint16_t fg, uint16_t bg) {
@@ -250,6 +251,7 @@ void bootResult(ResultKind kind, const char *text) {
 }
 
 void mainScreen() {
+  pageShown = false;
   tft.fillScreen(C_BG);
   drawStatus(curStatus);
   statusValid = true;
@@ -262,28 +264,43 @@ void setStatus(const StatusView &st) {
   if (statusValid && st == curStatus) return;
   curStatus = st;
   statusValid = true;
-  drawStatus(st);
+  if (!pageShown) drawStatus(st);
 }
 
 void setCode(const String &code) {
   if (code == curCode) return;
   curCode = code;
-  drawCode(code);
+  if (!pageShown) drawCode(code);
 }
 
 void setResult(ResultKind kind, const String &text) {
   if (kind == curKind && text == curResult) return;
   curKind = kind;
   curResult = text;
-  drawResult(kind, text);
+  if (!pageShown) drawResult(kind, text);
 }
 
 void setInfo(const String &line1, const String &line2) {
   if (line1 == curInfo1 && line2 == curInfo2) return;
   curInfo1 = line1;
   curInfo2 = line2;
-  drawInfo(line1, line2);
+  if (!pageShown) drawInfo(line1, line2);
 }
+
+void infoPage(const String &title, const String lines[], uint8_t n) {
+  pageShown = true;
+  tft.fillScreen(C_BG);
+  tft.fillRect(0, STATUS_Y, W, STATUS_H, C_INFO);
+  textAt(4, 5, title, 2, C_TEXT, C_INFO);
+  constexpr uint8_t MAX_LINES = 11, MAX_CHARS = 26;
+  for (uint8_t i = 0; i < n && i < MAX_LINES; i++) {
+    String s = lines[i];
+    if (s.length() > MAX_CHARS) s = s.substring(0, MAX_CHARS - 1) + "~";
+    textAt(4, STATUS_H + 4 + i * 19, s, 2, C_TEXT, C_BG);
+  }
+}
+
+bool pageActive() { return pageShown; }
 
 uint16_t rssiColor(int rssi) {
   if (rssi > -50) return ILI9341_GREEN;

@@ -62,10 +62,10 @@ constexpr uint8_t PIN_SCAN_TX  = 16;
 constexpr uint8_t PIN_SCAN_RX  = 17;
 
 // ---- 状態 LED（High で点灯。GPIO → 1kΩ → LED → GND） ---------
-constexpr uint8_t PIN_LED_WIFI  = 1;   // LED1 (D1)
-constexpr uint8_t PIN_LED_CODE  = 2;   // LED2 (D2)
-constexpr uint8_t PIN_LED_NET   = 3;   // LED3 (D3)
-constexpr uint8_t PIN_LED_ERROR = 4;   // LED4 (D4)
+constexpr uint8_t PIN_LED_WIFI  = 1;   // LED1 (D1) 緑
+constexpr uint8_t PIN_LED_CODE  = 2;   // LED2 (D2) 黄
+constexpr uint8_t PIN_LED_NET   = 3;   // LED3 (D3) 青
+constexpr uint8_t PIN_LED_ERROR = 4;   // LED4 (D4) 赤
 
 // ---- 押しボタン（押すと GND。内部プルアップを使う） -----------
 constexpr uint8_t PIN_BTN1 = 21;       // SW2

@@ -10,4 +10,4 @@
 
 #define FW_VERSION      1000
 #define FW_NAME         "BarCodeReader02"
-#define FW_STAGE        "step1"     // 開発ステップ（仕様書 13章）。正式リリース時は "" にする
+#define FW_STAGE   "step2"     // 開発ステップ（仕様書 13章）。正式リリース時は "" にする

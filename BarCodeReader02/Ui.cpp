@@ -167,15 +167,41 @@ void drawInfo(const String &l1, const String &l2) {
 namespace Ui {
 
 void begin() {
+  // SPI1 を共用するタッチ・SD カードの CS を High（非選択）にしておく。
+  // 浮いていると、将来 SPI1 を使ったときに両方が応答してぶつかる
+  if (PIN_T_CS  != PIN_NONE) { pinMode(PIN_T_CS,  OUTPUT); digitalWrite(PIN_T_CS,  HIGH); }
+  if (PIN_SD_CS != PIN_NONE) { pinMode(PIN_SD_CS, OUTPUT); digitalWrite(PIN_SD_CS, HIGH); }
+
+  // 初期化中のちらつき（白画面・砂嵐）を見せないよう、バックライトは消しておく
+  setBacklight(0);
+
   SPI.setSCK(PIN_LCD_SCK);
   SPI.setTX(PIN_LCD_MOSI);
-  SPI.setRX(PIN_LCD_MISO);
+  SPI.setRX(PIN_LCD_MISO == PIN_NONE ? NOPIN : PIN_LCD_MISO);   // 基板 V1.00 は MISO 未接続 → 割り当てない
   tft.begin(LCD_SPI_HZ);
   tft.setRotation(LCD_ROTATION);
   tft.setTextWrap(false);
   tft.fillScreen(C_BG);
   // この基板は LCD の MISO を配線していないので、LCD から読み返して確かめることはできない。
   // 表示できたかどうかは colorTest() を目で見て確かめる。
+
+  setBacklight(100);
+}
+
+void setBacklight(uint8_t percent) {
+  if (PIN_LCD_BL == PIN_NONE) return;          // 試作は常時点灯
+  if (percent > 100) percent = 100;
+  if (percent == 0) {
+    pinMode(PIN_LCD_BL, OUTPUT);
+    digitalWrite(PIN_LCD_BL, LOW);
+  } else if (percent == 100) {
+    pinMode(PIN_LCD_BL, OUTPUT);
+    digitalWrite(PIN_LCD_BL, HIGH);
+  } else {
+    analogWriteFreq(20000);                    // 20kHz（耳に聞こえない・カメラで縞が出にくい）
+    analogWriteRange(100);
+    analogWrite(PIN_LCD_BL, percent);
+  }
 }
 
 void colorTest(uint16_t stepMs) {

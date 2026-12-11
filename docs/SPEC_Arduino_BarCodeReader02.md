@@ -72,20 +72,68 @@ PC のブラウザで開いている画面（乾燥炉履歴 `line_detail.php` �
 
 ---
 
-## 3. ハードウェア（現行の配線を引き継ぐ）
+## 3. ハードウェア（基板 V1.00）
 
-| GPIO | 機能 | 備考 |
+基板: **BarCodeReader_ILI9341_2.4/2.8inch Rev V1.00**（2026-01-20, EMANAK）
+回路図: `hardware/BarCode_Reader_V100.pdf` / `hardware/BarCode_Reader_V100.kicad_sch`
+ソフトのピン定義: `BarCodeReader02/Pins.h`（`BOARD_REV=100`。`0` にするとブレッドボード試作＝MicroPython 版の配線）
+
+### 3.1 GPIO 割り当て
+
+| GPIO | ネット名 | 機能 | ソフトでの名前 | 備考 |
+|---|---|---|---|---|
+| GP0 | T_IRQ | タッチ割込み | `PIN_T_IRQ` | v1.0 では使わない |
+| GP1 | LED1 (D1) | 状態 LED | `PIN_LED_WIFI` | Wi-Fi 状態 |
+| GP2 | LED2 (D2) | 状態 LED | `PIN_LED_CODE` | 読取処理中 |
+| GP3 | LED3 (D3) | 状態 LED | `PIN_LED_NET` | サーバー通信中 |
+| GP4 | LED4 (D4) | 状態 LED | `PIN_LED_ERROR` | エラー |
+| GP5 | SD_CS | SD カード CS | `PIN_SD_CS` | v1.0 では使わない（起動時に High） |
+| GP6 | LCD_SCK | SPI0 SCK | `PIN_LCD_SCK` | |
+| GP7 | LCD_SDI | SPI0 TX (MOSI) | `PIN_LCD_MOSI` | |
+| GP8 | T_DO | SPI1 RX (MISO) | `PIN_T_MISO` | タッチと SD で共用 |
+| GP9 | LCD_LED | バックライト | `PIN_LCD_BL` | **High で点灯、PWM で明るさ調整**（新規） |
+| GP10 | T_CLK | SPI1 SCK | `PIN_T_SCK` | タッチと SD で共用 |
+| GP11 | T_DIN | SPI1 TX (MOSI) | `PIN_T_MOSI` | タッチと SD で共用 |
+| GP12 | T_CS | タッチ CS | `PIN_T_CS` | v1.0 では使わない（起動時に High） |
+| GP13 | LCD_CS | LCD CS | `PIN_LCD_CS` | |
+| GP14 | LCD_RESET | LCD リセット | `PIN_LCD_RST` | |
+| GP15 | LCD_DC | LCD D/C | `PIN_LCD_DC` | |
+| GP16 | TX_OUT | **Serial1**（UART0）TX | `PIN_SCAN_TX` | BSS138(Q1) でレベル変換 → J1 |
+| GP17 | RX_IN | **Serial1**（UART0）RX | `PIN_SCAN_RX` | J1 → BSS138(Q2) → 9600bps 8N1 |
+| GP18 | — | TP5 | — | 空き（試験用） |
+| GP19 | — | TP6 | — | 空き（試験用） |
+| GP20 | — | TP7 | — | 空き（試験用） |
+| GP21 | — | SW2 | `PIN_BTN1` | 押すと GND（内部プルアップ） |
+| GP22 | — | SW3 | `PIN_BTN2` | 同上 |
+| GP26 | — | SW4 | `PIN_BTN3` | 同上 |
+| GP27 | — | SW5 | `PIN_BTN4` | 同上 |
+| GP28 | — | 未接続 | — | |
+| (CYW43) | — | 基板 LED | `LED_BUILTIN` | **BT 状態**（点滅＝接続待ち, 点灯＝接続済み） |
+
+### 3.2 周辺回路のメモ
+
+| 部分 | 内容 | ソフトへの影響 |
 |---|---|---|
-| GP6 / GP7 | SPI0 SCK / MOSI | LCD |
-| GP13 / GP14 / GP15 | LCD CS / RST / DC | |
-| GP16 / GP17 | **Serial1**（UART0）TX / RX | リーダー 9600bps 8N1 |
-| GP20 | LED_ERROR | |
-| GP21 | LED_NET（旧 LED_DB） | サーバー通信中 |
-| GP22 | LED_CODE | 読取処理中 |
-| GP26 | LED_WIFI | Wi-Fi 状態 |
-| LED_BUILTIN | **BT 状態** | 点滅＝接続待ち, 点灯＝接続済み |
-| GP8/10/11/12, GP0 | XPT2046 タッチ（SPI1） | v1.0 では使わない（将来メニュー用に予約） |
+| LCD U2/U3 | 2.4 インチ（U2）または 2.8 インチ（U3）のどちらかを実装。信号は同じ | なし |
+| LCD の MISO | 未接続 | SPI0 の RX は割り当てない（`NOPIN`）。LCD からの読み返しはできない |
+| タッチ・SD | SPI1 を共用（SD_SCK=T_CLK, SD_MOSI=T_DIN, SD_MISO=T_DO） | 使うときは CS（GP12/GP5）で切り替える。未使用でも CS を High にしておく |
+| J1（D-SUB 9） | 3番/4番 = TX/RX（JP1/JP2 で入替）、6番 = +5V 出力（リーダーへ給電）、9番 = Vin（DC-DC U1 へ）、5番 = GND | リーダーの TX/RX が逆のときは、ソフトではなく JP1/JP2 で入れ替える |
+| レベル変換 Q1/Q2 | BSS138 で 3.3V ⇔ 5V | 信号の論理は反転しない |
+| 電源 | U1（DC-DC）で +5V を作り、JP3 で Pico の VSYS か VBUS に入れる | なし |
+| SW1 | RUN（リセット） | なし |
 
+### 3.3 MicroPython 版（ブレッドボード試作）からの変更点
+
+| 項目 | 試作 | 基板 V1.00 |
+|---|---|---|
+| LED（WIFI/CODE/NET/ERROR） | GP26 / GP22 / GP21 / GP20 | **GP1 / GP2 / GP3 / GP4** |
+| バックライト | 常時点灯 | **GP9 で制御** |
+| 押しボタン | なし | **SW2〜SW5（GP21/22/26/27）** |
+| SD カード | なし | GP5（CS）、SPI1 共用 |
+| LCD・タッチ・リーダーの配線 | — | 変更なし |
+
+- LED1〜LED4 の役割（WIFI/CODE/NET/ERROR の順）は、回路図に記載がないためソフト側で決めた。入れ替える場合は `Pins.h` を直す
+- SW2〜SW5 の役割は未定（14章）。ステップ1では確認用の仮の動作を割り当てている
 - SPI0 は **40MHz** にする（現行の 51.2MHz は規格を外れている）。画面にノイズが出る場合は 20MHz に下げる
 - Serial1 の受信 FIFO を `Serial1.setFIFOSize(512)` で拡張し、通信中に読んだデータを取りこぼさないようにする
 
@@ -223,6 +271,7 @@ BarCodeReader02/
 ├── Scanner.{h,cpp}       … Serial1 の受信・行への切出し・読取待ち行列
 ├── Ui.{h,cpp}            … LCD の画面構成
 ├── Leds.{h,cpp}          … LED（点滅は millis() で管理し、処理を止めない）
+├── Buttons.{h,cpp}       … 押しボタン SW2〜SW5（デバウンス・長押し）
 └── OtaUpdater.{h,cpp}    … version.json の取得・比較・HTTPUpdate
 ```
 
@@ -288,10 +337,10 @@ stateDiagram-v2
 
 | LED | 消灯 | 点灯 | 点滅 |
 |---|---|---|---|
-| LED_WIFI (GP26) | Wi-Fi 未設定 | 接続済み | 接続中・再接続中（2Hz） |
-| LED_CODE (GP22) | 待機 | 読取処理中 | — |
-| LED_NET (GP21) | 待機 | サーバーと通信中 | — |
-| LED_ERROR (GP20) | 正常 | エラー（3秒） | OTA 失敗・設定ファイル異常（1Hz, 10秒） |
+| LED_WIFI (LED1, GP1) | Wi-Fi 未設定 | 接続済み | 接続中・再接続中（2Hz） |
+| LED_CODE (LED2, GP2) | 待機 | 読取処理中 | — |
+| LED_NET (LED3, GP3) | 待機 | サーバーと通信中 | — |
+| LED_ERROR (LED4, GP4) | 正常 | エラー（3秒） | OTA 失敗・設定ファイル異常（1Hz, 10秒） |
 | LED_BUILTIN | BT 無効 | BT 接続済み | ペアリング待ち（1Hz） |
 
 ---
@@ -429,3 +478,5 @@ sequenceDiagram
 
 1. ブラウザ更新を受ける PC と画面（ラインごとに `line_detail.php?line=4X` でよいか）
 2. kadoma_seisan の `barcode_v2` を `kansou` にマージする時期（もう一方の Claude Code セッションと調整）
+3. 押しボタン SW2〜SW5 の役割（案: SW2=情報表示 / SW3=BT 試験（更新キー送信） / SW4=明るさ / SW5 長押し=再起動 など）
+4. LED1〜LED4 の割り当て（今は 1=WIFI, 2=CODE, 3=NET, 4=ERROR。LED の色が決まっていれば合わせる）

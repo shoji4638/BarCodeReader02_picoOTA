@@ -35,7 +35,8 @@ struct StatusView {
 };
 
 namespace Ui {
-  void begin();                         // SPI・LCD 初期化
+  void begin();                         // SPI・LCD 初期化（バックライトも点灯）
+  void setBacklight(uint8_t percent);   // バックライト 0〜100%（基板 V1.00 の GP9。試作では何もしない）
   void colorTest(uint16_t stepMs = 300);  // 赤→緑→青→白→黒（色の並び BGR/RGB の確認）
 
   // ---- 起動画面 ------------------------------------------------

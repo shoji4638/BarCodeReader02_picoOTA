@@ -7,6 +7,9 @@
 //  【開発ステップ1】骨組み・LCD・LED
 //    ・起動時に LED を1個ずつ順に点灯 → LCD の色テスト → 起動画面 → 運用画面
 //    ・まだ Wi-Fi・リーダー・BT はつながない。運用画面はデモ表示で確かめる
+//    ・基板 V1.00 の押しボタンは、確認用に仮の動作を割り当てている（本来の役割は後のステップで決める）
+//        SW2=デモを次へ  SW3=デモ ON/OFF  SW4=LED テスト  SW5=バックライト 100→50→20%
+//        長押し（1.5秒）は補助情報欄に表示するだけ
 //    ・USB シリアル（115200bps）で簡単なコマンドを受け付ける（h でヘルプ）
 //
 //  【ボード設定（Arduino IDE → ツール）】
@@ -19,18 +22,23 @@
 #include "Pins.h"
 #include "Leds.h"
 #include "Ui.h"
+#include "Buttons.h"
 
 // ---- 状態遷移（仕様書 7.2）。ステップ1では Boot → Ready だけを使う ----
 enum class AppState : uint8_t { Boot, LoadConfig, NetConnect, OtaCheck, Updating, Ready, Process };
 static AppState g_state = AppState::Boot;
 
-static Leds g_leds;
+static Leds    g_leds;
+static Buttons g_btns;
+static uint8_t g_backlight = 100;   // バックライト [%]
 
 // 関数宣言（Arduino IDE の自動生成に頼らず明示する。static 関数の自動生成は環境によって誤るため）
 static void printBanner();
 static void printHelp();
 static void demoShow(uint8_t step);
 static void handleConsole();
+static void handleButtons();
+static void cycleBacklight();
 
 // ---- デモ表示（ステップ1の確認用。以降のステップで実処理に置き換える） ----
 static bool     g_demo     = true;
@@ -54,6 +62,7 @@ static void printHelp() {
   Serial.println(F("  n  ... demo next step"));
   Serial.println(F("  l  ... LED self test"));
   Serial.println(F("  c  ... LCD color test"));
+  Serial.println(F("  b  ... backlight 100 -> 50 -> 20 %"));
   Serial.println(F("  r  ... reboot"));
 }
 
@@ -136,12 +145,53 @@ static void handleConsole() {
         Ui::colorTest();
         Ui::mainScreen();
         break;
+      case 'b': cycleBacklight(); break;
       case 'r':
         Serial.println(F("reboot"));
         delay(100);
         rp2040.reboot();
         break;
       default: break;   // 改行などは無視
+    }
+  }
+}
+
+static void cycleBacklight() {
+  g_backlight = g_backlight == 100 ? 50 : g_backlight == 50 ? 20 : 100;
+  Ui::setBacklight(g_backlight);
+  Serial.printf("backlight %u%%\n", g_backlight);
+}
+
+static void handleButtons() {
+  g_btns.update();
+  for (uint8_t i = 0; i < (uint8_t)BtnId::Count; i++) {
+    const BtnId id = (BtnId)i;
+    if (g_btns.wasPressed(id)) {
+      Serial.printf("%s pressed\n", Buttons::name(id));
+      switch (id) {
+        case BtnId::Btn1:   // SW2：デモを次へ
+          g_demoStep = (g_demoStep + 1) % 6;
+          demoShow(g_demoStep);
+          g_demoAt = millis();
+          break;
+        case BtnId::Btn2:   // SW3：デモ ON/OFF
+          g_demo = !g_demo;
+          Ui::setInfo(String("SW3 demo ") + (g_demo ? "ON" : "OFF"), "");
+          break;
+        case BtnId::Btn3:   // SW4：LED テスト
+          rp2040.wdt_reset();
+          g_leds.selfTest();
+          break;
+        case BtnId::Btn4:   // SW5：バックライト
+          cycleBacklight();
+          Ui::setInfo("SW5 backlight " + String(g_backlight) + "%", "");
+          break;
+        default: break;
+      }
+    }
+    if (g_btns.wasLongPressed(id)) {
+      Serial.printf("%s long press\n", Buttons::name(id));
+      Ui::setInfo(String(Buttons::name(id)) + " long press", "");
     }
   }
 }
@@ -157,6 +207,8 @@ void setup() {
   Serial.println(F("LED self test"));
   g_leds.selfTest();
 
+  g_btns.begin();
+
   // ---- LCD ----
   Serial.println(F("LCD init"));
   Ui::begin();
@@ -165,6 +217,7 @@ void setup() {
 
   Ui::bootStep("LED");       Ui::bootResult(ResultKind::Ok,   "OK");
   Ui::bootStep("LCD");       Ui::bootResult(ResultKind::Ok,   "OK");
+  Ui::bootStep("Board");     Ui::bootResult(ResultKind::Info, BOARD_REV == 100 ? "V1.00" : "PROTO");
   // 以降のステップで実装する項目（起動手順の見た目を確かめるため、今は SKIP と表示）
   Ui::bootStep("FS config"); Ui::bootResult(ResultKind::Info, "SKIP");
   Ui::bootStep("WiFi");      Ui::bootResult(ResultKind::Info, "SKIP");
@@ -189,6 +242,7 @@ void loop() {
   rp2040.wdt_reset();
   g_leds.update();
   handleConsole();
+  handleButtons();
 
   if (g_state == AppState::Ready && g_demo && millis() - g_demoAt >= DEMO_INTERVAL_MS) {
     g_demoAt = millis();

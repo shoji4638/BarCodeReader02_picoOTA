@@ -3,6 +3,23 @@
 版数は `BarCodeReader02/Version.h` の `FW_VERSION`。新しいものを上に追加する。
 MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参照。
 
+## v1000 step1（基板 V1.00 対応）— 2026-12-11（ブランチ ArduinoIDE）
+
+回路図 `hardware/BarCode_Reader_V100.pdf`（Rev V1.00, 2026-01-20）に合わせてピン配置を作り直した。
+
+- Pins.h: `BOARD_REV`（100=基板 V1.00〈既定〉/ 0=ブレッドボード試作）で配線を切り替えるようにした
+  - LED1〜LED4 = GP1〜GP4（WIFI / CODE / NET / ERROR の順。試作は GP26/22/21/20）
+  - LCD バックライト GP9、押しボタン SW2〜SW5 = GP21/22/26/27、SD_CS GP5 を追加
+  - LCD の MISO は未接続なので、SPI0 の RX は割り当てない（`NOPIN`）。前版で逃がした GP4 は LED4 になったため
+- Ui: バックライトの制御（初期化中は消灯 → 点灯、PWM 20kHz で 0〜100%）。
+  SPI1 を共用するタッチ（GP12）・SD（GP5）の CS を起動時に High（非選択）にする
+- Buttons（新規）: SW2〜SW5。内部プルアップ、デバウンス 20ms、押した瞬間・長押し（1.5秒）を1回だけ通知
+- .ino: 押しボタンに確認用の仮の動作（SW2=デモ次へ, SW3=デモ ON/OFF, SW4=LED テスト, SW5=明るさ）、
+  シリアルコマンド `b`（明るさ）、起動画面に基板の版を表示
+- 仕様書 3章を回路図に合わせて書き直し（GPIO 表、周辺回路メモ、試作からの変更点）
+- hardware/ に回路図（PDF・KiCad）を追加
+- 確認: BOARD_REV=100 / 0 の両方で警告なしでビルド（プログラム 397KB = 18%）。**実機での確認はまだ**
+
 ## v1000 step1 — 2026-12-09（ブランチ ArduinoIDE）
 
 開発ステップ1：骨組み・LCD・LED。

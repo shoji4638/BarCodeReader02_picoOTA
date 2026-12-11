@@ -21,6 +21,12 @@ const char *Sender::resultName(SendResult r) {
   return "?";
 }
 
+String Sender::buildPayload(const String &code, const String &process) {
+  bool eightDigits = code.length() == 8;
+  for (size_t i = 0; eightDigits && i < code.length(); i++) eightDigits = isDigit(code[i]);
+  return code + (eightDigits ? "_0_" : "_") + process;
+}
+
 SendResult Sender::classify(const String &r) {
   if (r == "8")  return SendResult::Seiban;
   if (r == "9")  return SendResult::Ok;
@@ -44,7 +50,7 @@ bool Sender::start(const String &code) {
   busy_ = true;
   done_ = false;
   reply_ = "";
-  payload_ = code + "_" + g_cfg.processCode();
+  payload_ = buildPayload(code, g_cfg.processCode());
   t0_ = millis();
 
   if (!g_net.connected()) { finish(SendResult::NoWifi); return true; }

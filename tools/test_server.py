@@ -24,6 +24,7 @@ import threading
 import time
 
 SEIBAN = re.compile(r"^\d{8}_")
+NO_BRANCH = re.compile(r"^\d{8}_\d{2}$")   # 製番_工程（枝番なし）: 本番では工程の処理がずれる
 
 
 def handle(conn, addr, a, n):
@@ -51,7 +52,8 @@ def handle(conn, addr, a, n):
             return
         try:
             conn.sendall((reply + ("\n" if a.newline else "")).encode())
-            print(f"{now} #{n} {addr[0]} 受信 {text!r} → 返信 {reply!r}")
+            warn = "  ※ 枝番なし（製番_枝番_工程 になっていない）" if NO_BRANCH.match(text) else ""
+            print(f"{now} #{n} {addr[0]} 受信 {text!r} → 返信 {reply!r}{warn}")
         except OSError as e:
             print(f"{now} #{n} {addr[0]} 受信 {text!r} → 返信できず（{e}。本体が先に切った）")
 

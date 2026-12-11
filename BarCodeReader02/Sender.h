@@ -49,6 +49,12 @@ public:
   uint32_t ngCount() const { return nNg_; }
 
   static const char *resultName(SendResult r);
+  // 送る文字列を作る（仕様書 6章）
+  //   数字8桁だけ（枝番なしの製番）  → "<8桁>_0_<工程>"   例 10403371 → 10403371_0_53
+  //   それ以外（10403371_1 / _A / _Z, 作業者・作業コードなど） → "<コード>_<工程>"
+  //   サーバーは製番を「製番_枝番_工程」の3つに分けて使うため、枝番 0 を補う
+  static String buildPayload(const String &code, const String &process);
+
   static bool isRegistered(SendResult r) {   // サーバーに登録された（8 / 9 / E2）
     return r == SendResult::Seiban || r == SendResult::Ok || r == SendResult::NoOrder;
   }

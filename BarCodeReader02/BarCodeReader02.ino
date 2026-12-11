@@ -14,7 +14,11 @@
 //  【開発ステップ3】Wi-Fi（NetManager）
 //    ・登録済み AP の中で電波が一番強いものにつなぐ。切れたら 5→10→30→60秒の間隔でつなぎ直す
 //    ・ステータス行に電波の強さ（5秒ごと）、LED1（緑）で接続状態、10分つながらなければ再起動
-//    ・まだリーダー・BT はつながない（デモ表示はコンソールの demo on で見られる）
+//  【開発ステップ4】バーコードリーダー（Serial1）と設定コード
+//    ・リーダーから1件ずつ受け取り（CR/LF か 50ms の途切れで区切る）、コード欄に表示する
+//    ・Set_～ / WIFI: は設定コードとして処理（サーバーへは送らない）。結果を緑/赤で3秒表示
+//    ・通常のコードは表示だけ（サーバー送信はステップ5）。コンソールの scan <text> でも試せる
+//    ・まだ BT はつながない（デモ表示はコンソールの demo on で見られる）
 //
 //  【ボード設定（Arduino IDE → ツール）】
 //    ボード              : Raspberry Pi Pico 2W（arduino-pico / Earle F. Philhower 版）
@@ -31,6 +35,8 @@
 #include "AppConfig.h"
 #include "Console.h"
 #include "NetManager.h"
+#include "Scanner.h"
+#include "SettingCode.h"
 #include <WiFi.h>
 
 // ---- 状態遷移（仕様書 7.2）。ステップ2では Boot → LoadConfig → Ready を使う ----
@@ -52,6 +58,8 @@ static void updateWifiLed();
 static void applyConfig(uint8_t mask);
 static bool appCommand(const String &cmd, const String &args);
 static void rebootNow(const char *why);
+static void processScan(const String &code);
+static void demoStop();
 
 // ---- デモ表示（画面の確認用。コンソールの demo on/off/next で操作） ----
 static bool     g_demo     = false;
@@ -62,6 +70,9 @@ constexpr uint32_t DEMO_INTERVAL_MS = 3000;
 constexpr uint32_t WDT_TIMEOUT_MS   = 8000;    // loop() が 8秒止まったら再起動（仕様書 7.4）
 constexpr uint32_t INFO_PAGE_MS     = 20000;   // 情報ページは 20秒で運用画面へ戻る
 constexpr uint32_t BOOT_WIFI_WAIT_MS = 30000;  // 起動時に Wi-Fi を待つ上限（仕様書 7.2）
+constexpr uint32_t SET_RESULT_MS    = 3000;    // 設定コードの結果を表示する時間
+static bool     g_readyPending = false;       // true：g_readyAt から SET_RESULT_MS 後に結果欄を READY に戻す
+static uint32_t g_readyAt = 0;                // （millis() の桁あふれ 49.7日でも正しく動くよう、引き算で比べる）
 static uint32_t g_pageAt = 0;
 
 static void printBanner() {
@@ -128,10 +139,9 @@ static void refreshMain() {
 // 設定が変わったときの反映（mask は CfgGroup のビット。Console からも呼ばれる）
 static void applyConfig(uint8_t mask) {
   if (mask & CG_UI) Ui::setBacklight(g_cfg.lcdBacklight());
-  if (g_demo) { if (mask & CG_WIFI) g_net.restart(); return; }   // デモ中は画面を書き換えない（demo off で戻る）
-  if (mask & CG_WIFI) g_net.restart();      // AP 一覧が変わった：スキャンからやり直す
+  if (g_demo) { if (mask & CG_WIFI) g_net.onListChanged(); return; }   // デモ中は画面を書き換えない（demo off で戻る）
+  if (mask & CG_WIFI) g_net.onListChanged();   // AP 一覧が変わった
   if (mask & (CG_UI | CG_SERVER | CG_WIFI)) refreshMain();
-  if (mask & (CG_BT | CG_OTA)) Ui::setResult(ResultKind::Info, "SET OK (next boot)");
 }
 
 // ---- 情報ページ（SW2 / コンソール info） ----------------------------
@@ -155,9 +165,10 @@ static void showInfoPage() {
            + (g_cfg.btKeyCtrlR() ? "Ctrl+R" : "F5") + (g_cfg.btRefreshAlways() ? " all" : " ok");
   l[n++] = String("OTA ") + (g_cfg.otaEnable() ? "on" : "off") + " Set " + (g_cfg.settingCodeEnable() ? "on" : "off")
            + " LCD " + g_cfg.lcdBacklight() + "%";
-  l[n++] = fsOk ? "FS   " + String((uint32_t)(fi.usedBytes / 1024)) + "/" + String((uint32_t)(fi.totalBytes / 1024)) + " KB"
-                : String("FS   NG");
-  l[n++] = "Up   " + String(up / 3600) + "h" + String(up / 60 % 60) + "m" + String(up % 60) + "s";
+  l[n++] = (fsOk ? "FS " + String((uint32_t)(fi.usedBytes / 1024)) + "/" + String((uint32_t)(fi.totalBytes / 1024)) + "K"
+                 : String("FS NG"))
+           + " Up " + String(up / 3600) + "h" + String(up / 60 % 60) + "m";
+  l[n++] = "Scan " + String(g_scanner.received()) + " drop " + String(g_scanner.dropped());
   Ui::infoPage("INFO          SW2: back", l, n);
   g_pageAt = millis();
 }
@@ -224,7 +235,7 @@ static void demoStop() {
   if (g_net.connected()) g_leds.set(LedId::Wifi, true);
   else if (g_net.state() != NetState::NoConfig) g_leds.blink(LedId::Wifi, 500);
   Ui::setCode("");
-  Ui::setResult(ResultKind::Info, "READY (step3)");
+  Ui::setResult(ResultKind::Info, "READY");
   refreshMain();
 }
 
@@ -281,6 +292,44 @@ static void rebootNow(const char *why) {
   Serial.flush();
   delay(300);
   rp2040.reboot();
+}
+
+// ---- 1件の読取処理（仕様書 7.3。ステップ4はサーバー送信なし） ----------
+static void processScan(const String &code) {
+  const String shown = SettingCode::maskForDisplay(code);   // WIFI: のパスワードは出さない
+  Serial.printf("[scan] %s (%u 文字)\n", shown.c_str(), (unsigned)code.length());
+  if (g_demo) demoStop();
+  if (Ui::pageActive()) Ui::mainScreen();
+  g_state = AppState::Process;
+  g_leds.pulse(LedId::Code, 300);
+  Ui::setCode(shown);
+
+  const SettingCode::Result r = SettingCode::handle(code);
+  if (r.handled) {
+    // ---- 設定コード：サーバーへは送らない ----
+    Serial.printf("[set] %s %s\n", r.ok ? "OK" : "NG", r.detail.c_str());
+    if (!r.ok) g_leds.pulse(LedId::Error, 3000);
+    if (r.mask) applyConfig(r.mask);
+    String msg = r.message;
+    ResultKind kind = r.ok ? ResultKind::Ok : ResultKind::Ng;
+    switch (r.action) {
+      case SettingCode::Action::ShowInfo: showInfoPage(); break;
+      case SettingCode::Action::Reboot:   Ui::setResult(ResultKind::Ok, msg); delay(500); rebootNow("Set_REBOOT"); break;
+      case SettingCode::Action::BtTest:
+      case SettingCode::Action::BtUnpair: msg += ": step7"; kind = ResultKind::Info; break;
+      case SettingCode::Action::OtaCheck: msg += ": step8"; kind = ResultKind::Info; break;
+      default: break;
+    }
+    Ui::setResult(kind, msg);
+    g_readyAt = millis();
+    g_readyPending = true;
+  } else {
+    // ---- 通常のコード：ステップ5でサーバーへ送る ----
+    Serial.printf("[scan] -> %s_%s（サーバー送信はステップ5）\n", code.c_str(), g_cfg.processCode().c_str());
+    Ui::setResult(ResultKind::Info, "READ (no send yet)");
+    g_readyPending = false;
+  }
+  g_state = AppState::Ready;
 }
 
 // SW4：明るさを 100 → 70 → 40 → 20 → 100 … と変えて保存する
@@ -396,15 +445,19 @@ void setup() {
   }
   updateWifiLed();
 
+  // ---- バーコードリーダー（ステップ4） ----
+  Ui::bootStep("Reader");
+  g_scanner.begin();
+  Ui::bootResult(ResultKind::Ok, (String(SCAN_BAUD) + "bps").c_str());
+
   // 以降のステップで実装する項目
   Ui::bootStep("OTA");    Ui::bootResult(ResultKind::Info, "SKIP");
-  Ui::bootStep("Reader"); Ui::bootResult(ResultKind::Info, "SKIP");
   Ui::bootStep("BT");     Ui::bootResult(ResultKind::Info, "SKIP");
   delay(1500);
 
   // ---- 運用画面 ----
   Ui::mainScreen();
-  Ui::setResult(ResultKind::Info, "READY (step3)");
+  Ui::setResult(ResultKind::Info, "READY");
   refreshMain();
   g_state = AppState::Ready;
 
@@ -431,6 +484,15 @@ void loop() {
     lastSec = sec;
   }
   if (g_net.rebootDue()) rebootNow("Wi-Fi 10分つながらない");
+
+  // ---- バーコードリーダー ----
+  g_scanner.update();
+  String code;
+  if (g_state == AppState::Ready && g_scanner.pop(code)) processScan(code);
+  if (g_readyPending && millis() - g_readyAt >= SET_RESULT_MS) {   // 設定コードの結果表示を戻す
+    g_readyPending = false;
+    Ui::setResult(ResultKind::Info, "READY");
+  }
 
   if (Ui::pageActive() && millis() - g_pageAt >= INFO_PAGE_MS) refreshMain();
 

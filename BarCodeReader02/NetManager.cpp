@@ -70,6 +70,17 @@ void NetManager::reconnectNow() {
   }
 }
 
+void NetManager::onListChanged() {
+  if (state_ == NetState::Connected) {
+    for (uint8_t k = 0; k < g_cfg.wifiCount(); k++) {
+      if (g_cfg.wifi(k).ssid == ssid_) { Serial.println(F("[net] AP 一覧が変わったが、接続中の AP はそのまま")); return; }
+    }
+    Serial.println(F("[net] 接続中の AP が一覧から消えたので、やり直します"));
+  }
+  if (state_ == NetState::Joining || state_ == NetState::WaitIp || state_ == NetState::Scanning) return;  // 進行中はそのまま
+  restart();
+}
+
 void NetManager::requestScanPrint() {
   scanPrint_ = true;
   if (state_ == NetState::Scanning) return;               // いま走っているスキャンの結果を出す

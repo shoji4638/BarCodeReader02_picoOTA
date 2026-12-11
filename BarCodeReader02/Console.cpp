@@ -4,6 +4,7 @@
 #include "Console.h"
 #include "AppConfig.h"
 #include "NetManager.h"
+#include "Scanner.h"
 #include "Version.h"
 #include <LittleFS.h>
 
@@ -59,7 +60,8 @@ void printHelp() {
     "  lcd                    LCD の色テスト\n"
     "  bl <10-100>            明るさを一時的に変更（保存は set lcd_backlight）\n"
     "  reboot                 再起動\n"
-    "  ota / scan <text>      （ステップ8 / ステップ4 で実装）"));
+    "  scan <text>            リーダーで読んだときと同じ処理（scan だけなら受信件数）\n"
+    "  ota                    （ステップ8 で実装）"));
 }
 
 void cmdShow() {
@@ -340,7 +342,16 @@ void execute(const String &lineIn) {
     }
   }
   else if (cmd == "ota")      Serial.println(F("OTA はステップ8で実装します"));
-  else if (cmd == "scan")     Serial.println(F("scan はステップ4で実装します"));
+  else if (cmd == "scan") {
+    if (args.length() == 0) {
+      Serial.printf("reader: %lu 件受信, 待ち行列あふれ %lu 件, 長すぎ %lu 件\n", (unsigned long)g_scanner.received(),
+                    (unsigned long)g_scanner.dropped(), (unsigned long)g_scanner.truncated());
+      Serial.println(F("使い方: scan <text>  … リーダーで読んだときと同じ処理をする（例 scan Set_PROCESS_45）"));
+    } else {
+      // コンソールは表示できる ASCII しか受け付けないので、そのまま入れられる
+      Serial.println(g_scanner.inject(args) ? F("OK: 読取として受け付けました") : F("NG: 待ち行列がいっぱいです"));
+    }
+  }
   else if (s_app && s_app(cmd, args)) { /* 本体側で処理済み */ }
   else Serial.println("知らないコマンド: " + cmd + "（help で一覧）");
 }

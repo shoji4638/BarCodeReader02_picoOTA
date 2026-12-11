@@ -35,6 +35,9 @@ public:
   void update();                // loop() から毎回
   void restart();               // 設定が変わったとき：切ってスキャンからやり直す
   void reconnectNow();          // 待ち時間を飛ばしてすぐスキャン
+  // AP 一覧が変わったとき：つながっている AP がまだ一覧にあればそのまま、無ければやり直す。
+  // つながっていなければ、待ち時間を飛ばしてすぐスキャン（Wi-Fi QR を読んだ直後など）
+  void onListChanged();
 
   NetState state() const { return state_; }
   bool     connected() const { return state_ == NetState::Connected; }

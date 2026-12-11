@@ -3,6 +3,24 @@
 版数は `BarCodeReader02/Version.h` の `FW_VERSION`。新しいものを上に追加する。
 MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参照。
 
+## v1000 step4 — 2026-12-11（ブランチ ArduinoIDE）
+
+開発ステップ4：バーコードリーダーと設定コード。
+
+- Scanner（新規）: Serial1（UART0, GP16/GP17, 9600bps, FIFO 256）。CR/LF か 50ms の途切れで1件、
+  表示できない文字を捨て前後の空白を除く、最大 128 文字、待ち行列 8件（あふれ・切捨ては数える）
+- SettingCode（新規）: Set_PROCESS_XX / SERVER_<host>_<port> / BT_ON・OFF / BT_KEY_F5・CTRLR / WIFI_CLEAR /
+  INFO / REBOOT を実行して保存。BT_TEST・BT_UNPAIR・OTA は受け付けてステップ7/8の案内を表示。
+  `setting_code_enable=0` なら通常のコード扱い
+- WifiQr.h（新規）: Wi-Fi 共有 QR（ZXing 形式）の解析。項目順自由、`\` エスケープ、"..." 外し、nopass、WEP は不可。
+  PC で 12 通りの試験に合格（エスケープ・引用符・終端なし・不正形式など）
+- .ino: 1件の処理（コード表示・LED2・設定コードは緑/赤で3秒・通常コードは表示のみ）。起動画面に Reader。
+  情報ページに受信件数。WIFI: のパスワードは画面・ログで `****`
+- NetManager: `onListChanged()`。AP 追加で、つながっている AP が一覧に残っていれば切らない
+- Console: `scan <text>`（リーダーと同じ処理）、`scan`（受信件数）
+- tools/make_setting_codes.py（新規）: 設定コードの印刷用 PDF（Code128 / QR）。生成した全 16 コードを zbar で読めることを確認
+- 確認: BOARD_REV=100 / 0 の両方で警告なしでビルド（プログラム 481KB = 23%）。**実機での確認はまだ**
+
 ## v1000 step3 — 2026-12-11（ブランチ ArduinoIDE）
 
 開発ステップ3：Wi-Fi。

@@ -29,6 +29,30 @@ Raspberry Pi Pico 2 W ＋ シリアルバーコードリーダー ＋ ILI9341 LC
 
 > MicroPython 版の `config.txt` / `ssid_list.txt` は引き継がれない（4.2 のコンソールで入れ直す）。
 
+## 3.4 開発ステップ4（リーダー・設定コード）の確認方法
+
+設定コードの印刷用シートを作る（A4 の PDF。工程・サーバー・Wi-Fi QR は必要なものを指定）:
+
+```bash
+pip install qrcode python-barcode pillow
+python tools/make_setting_codes.py --process 42 45 --server 10.16.1.41:12345 --wifi "Factory-AP-1" "password1"
+```
+
+Wi-Fi の QR はスマホの「Wi-Fi を共有」で出る QR でもよい（同じ形式）。**QR を読むにはリーダーが 2次元コードに対応している必要がある。**
+
+| 確認 | やり方 | 期待する動き |
+|---|---|---|
+| 通常のコード | 製番などを読む | コード欄に表示、LED2（黄）が短く点灯、結果欄 `READ (no send yet)`（送信はステップ5） |
+| 工程の変更 | `Set_PROCESS_45` を読む | 結果欄 緑 `SET PROCESS=45`、左上が `L45`、3秒で `READY` |
+| サーバーの変更 | `Set_SERVER_...` を読む | 緑 `SET SERVER`、下の欄の SV が変わる |
+| Wi-Fi QR | QR を読む | 緑 `WIFI + <SSID>`、コード欄のパスワードは `****`。未接続ならすぐつなぎに行く |
+| 不正なコード | `Set_PROCESS_4` や `Set_ABC` を読む（コンソールの `scan Set_ABC` でも可） | 赤 `SET ERROR` / `UNKNOWN SET`、LED4（赤）3秒、理由はシリアルに |
+| 情報・再起動 | `Set_INFO` / `Set_REBOOT` | 情報ページ / 再起動 |
+| 連続読取 | 続けて何回も読む | 取りこぼさない（`scan` だけ打つと受信件数・あふれ件数が出る） |
+| リーダーなしで試す | コンソールで `scan 10398538_0` | リーダーで読んだときと同じ処理 |
+
+`setting_code_enable=0` にすると、`Set_～` / `WIFI:` も通常のコードとして扱う（いたずら対策）。
+
 ## 3.5 開発ステップ3（Wi-Fi）の確認方法
 
 先に AP を登録しておく（`wifi add <SSID> <パスワード>` か `bcr_fs.py put wifi.txt`）。
@@ -168,9 +192,12 @@ python bcr_fs.py -p COM5 put config.txt         # Pico が複数つながって�
 | `BarCodeReader02.ino` | setup()/loop()・状態遷移・押しボタンの動作・情報ページ・デモ表示 |
 | `AppConfig.{h,cpp}` | `/config.txt`・`/wifi.txt` の読書き（検証・既定値・安全な保存） |
 | `NetManager.{h,cpp}` | Wi-Fi（最良 AP の選択・再接続・RSSI・10分で再起動） |
+| `Scanner.{h,cpp}` | リーダーの受信（Serial1, CR/LF か 50ms で区切る, 待ち行列 8件） |
+| `SettingCode.{h,cpp}`, `WifiQr.h` | 設定コード（Set_～ / WIFI: QR）の解析と実行 |
 | `Console.{h,cpp}` | USB シリアルのコンソール（1行ずつのコマンド・`put` でファイル受信） |
 | `fs_sample/` | `/config.txt`・`/wifi.txt` のサンプル（`data/` にコピーして使う） |
 | `../tools/bcr_fs.py` | PC から FS へファイルを送るツール（USB シリアル） |
+| `../tools/make_setting_codes.py` | 設定バーコード / Wi-Fi QR の印刷用シート（PDF）を作る |
 | `Version.h` | 版数（FW_VERSION = 1000〜） |
 | `Pins.h` | ピン定義（基板 V1.00 / 試作を `BOARD_REV` で切替）・LCD の SPI 速度と向き |
 | `Buttons.{h,cpp}` | 押しボタン SW2〜SW5（デバウンス 20ms、押した瞬間・長押しを1回だけ通知） |

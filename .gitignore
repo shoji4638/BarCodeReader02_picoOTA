@@ -6,3 +6,5 @@ WIFI_CONFIG.py
 BarCodeReader02/data/
 # サンプルは上げる（*.txt の例外）
 !BarCodeReader02/fs_sample/*.txt
+# 設定コードのシート（Wi-Fi のパスワード入りの QR を含むことがある）
+setting_codes*.pdf

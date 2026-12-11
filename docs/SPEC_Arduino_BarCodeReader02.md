@@ -228,6 +228,7 @@ FS 上のファイルは次の3通りで書き換えられる。どれで変更�
 | `defaults yes` | 全設定を既定値に戻す（Wi-Fi 一覧は残す） |
 | `wifi list` / `wifi add <ssid> <pass>` / `wifi del <n>` / `wifi clear yes` | Wi-Fi 設定の操作 |
 | `ls` / `df` / `cat <file>` / `rm <file>` | ファイルの一覧・容量・表示・削除（`cat /wifi.txt` はパスワードを伏字） |
+| `put <file>` | ファイルを受け取って保存（5.3）。設定ファイルならすぐ読み直して反映 |
 | `format yes` | FS の初期化 |
 | `info` | 情報ページを LCD に表示（SW2 と同じ） |
 | `demo on\|off\|next` / `led` / `lcd` / `bl <10-100>` | 画面のデモ・LED テスト・色テスト・明るさ（一時的） |
@@ -235,9 +236,23 @@ FS 上のファイルは次の3通りで書き換えられる。どれで変更�
 | `ota` | OTA 確認（ステップ8） |
 | `scan <text>` | バーコードを読んだときと同じ処理を行う（試験用, ステップ4） |
 
-### 5.3 Arduino IDE の LittleFS アップロード
+### 5.3 PC からのファイル転送
 
-`data/` フォルダに `config.txt` / `wifi.txt` を置き、「Pico LittleFS Data Upload」で書き込む（初回の量産設定用）。
+サンプル: `BarCodeReader02/fs_sample/config.txt`・`wifi.txt`。手順の詳細は `BarCodeReader02/README.md` 4.5。
+
+| 方法 | FS の他のファイル | 用途 |
+|---|---|---|
+| `tools/bcr_fs.py put <file>`（USB シリアル, 本体の `put` を使う） | 残る | ふだんの設定変更・配布 |
+| Arduino IDE「Upload LittleFS to Pico」（スケッチの `data/` フォルダ） | 全部消える | 新品の基板 |
+
+`put` の取り決め（Console.cpp）:
+
+1. PC → `put /config.txt`、本体 → `READY …`
+2. PC → 1行ずつ送る（行末は LF / CR / CR+LF）。`.` で始まる行は先頭に `.` を足す（ドット詰め）
+3. PC → `.` だけの行で終わり。本体は `.tmp` に書いて rename し `OK: <file> <bytes> bytes, <n> lines`
+4. `/config.txt`・`/wifi.txt` なら読み直して反映（不正値は `WARN:` と内容）
+- 中止: `.abort` の行、Ctrl+C（0x03）、60秒受信なし。上限 16KB・1行 255 バイト。ファイル名は `/` 直下の英数字 `. _ -` のみ
+- 受信中はエコーしない。UTF-8 のコメントもそのまま保存する
 
 ---
 

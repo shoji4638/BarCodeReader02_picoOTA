@@ -1,2 +1,8 @@
 WIFI_CONFIG.py
 *.txt
+
+# ---- Arduino 版 ----
+# FS に書き込む実ファイル（本物の Wi-Fi パスワードを含む）は上げない
+BarCodeReader02/data/
+# サンプルは上げる（*.txt の例外）
+!BarCodeReader02/fs_sample/*.txt

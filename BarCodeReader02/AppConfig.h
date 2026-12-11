@@ -96,7 +96,9 @@ public:
   void   wifiClear() { wifiN_ = 0; }
 
   // ---- 表示用 ----
-  static String mask(const String &pass);   // "****"（空なら "(none)"）
+  static String mask(const String &pass);
+  // .tmp に書いてから rename で置き換える（書込み中の電源断でも元のファイルが残る）
+  static bool writeAtomic(const char *path, const String &text);   // "****"（空なら "(none)"）
 
 private:
   String    vals_[(uint8_t)CfgKey::Count];
@@ -108,7 +110,6 @@ private:
   void warn(const String &msg);
   bool loadConfig(bool *created);
   bool loadWifi();
-  static bool writeAtomic(const char *path, const String &text);
   static String validate(CfgKey k, const String &value);
 };
 

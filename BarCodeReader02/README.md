@@ -80,6 +80,49 @@ reboot                             … 再起動しても上の設定が残っ�
 
 LED1 緑 = WIFI、LED2 黄 = CODE、LED3 青 = NET、LED4 赤 = ERROR（`led` コマンドで順に点灯）。
 
+## 4.5 FS へのファイル転送（/config.txt・/wifi.txt）
+
+サンプルは `fs_sample/config.txt`・`fs_sample/wifi.txt`。コピーして値を書き換え、次のどれかで本体へ送る。
+**ファイルは UTF-8 で保存する**（メモ帳なら「UTF-8」。BOM 付きでも可）。
+
+| 方法 | 向いている場面 | FS の他のファイル | 反映 |
+|---|---|---|---|
+| A. `tools/bcr_fs.py`（USB シリアル） | ふだんの設定変更・複数台への配布 | **残る**（指定したファイルだけ置き換え） | すぐ（再起動不要） |
+| B. Arduino IDE の LittleFS Upload | 新品の基板にまとめて入れる | **全部消える**（`data/` の中身で FS を作り直す） | 書込み後に自動で再起動 |
+| C. コンソールに貼り付け | ツールが使えない PC | 残る | すぐ |
+
+### A. `tools/bcr_fs.py`（おすすめ）
+
+準備（初回のみ）: Python 3 を入れて `pip install pyserial`。**Arduino IDE のシリアルモニタは閉じておく。**
+
+```bash
+cd tools
+python bcr_fs.py ports                          # Pico が見えるか（例: COM5）
+python bcr_fs.py put ../BarCodeReader02/data/config.txt
+python bcr_fs.py put ../BarCodeReader02/data/wifi.txt
+python bcr_fs.py putdir ../BarCodeReader02/data # config.txt と wifi.txt をまとめて
+python bcr_fs.py cmd show                       # 反映されたか確認
+python bcr_fs.py -p COM5 put config.txt         # Pico が複数つながっているときはポートを指定
+```
+
+本体は受け取ったファイルを `.tmp` に書いてから置き換え、設定ファイルならすぐ読み直す。
+不正な値があれば `WARN:` と内容が表示される（その値は既定値を使う）。
+
+### B. Arduino IDE の LittleFS Upload
+
+1. プラグイン **arduino-littlefs-upload**（Earle F. Philhower 作）の `.vsix` を
+   https://github.com/earlephilhower/arduino-littlefs-upload/releases から取り、
+   `C:\Users\<ユーザー>\.arduinoIDE\plugins\`（無ければ作る）に置いて IDE を再起動
+2. スケッチのフォルダに `data/` を作り、`config.txt`・`wifi.txt` を入れる
+   （`data/` は `.gitignore` 済み。本物のパスワードが GitHub に上がらない）
+3. ツール → Flash Size が **4MB (Sketch: 2MB, FS: 2MB)** になっていることを確認（違うと FS の位置がずれる）
+4. シリアルモニタを閉じ、`Ctrl+Shift+P` → **Upload LittleFS to Pico/ESP8266/ESP32**
+
+### C. コンソールに貼り付け
+
+シリアルモニタで `put config.txt` → `READY` が出たら中身を貼り付けて送信 → 最後に `.` だけの行を送る。
+途中でやめるときは `.abort`。`.` で始まる行は `..` と書く（ツールは自動で行う）。
+
 ## 5. 開発ステップ1（骨組み・LCD・LED）の確認方法（参考）
 
 電源を入れると、次の順に動けば OK。
@@ -107,7 +150,9 @@ LED1 緑 = WIFI、LED2 黄 = CODE、LED3 青 = NET、LED4 赤 = ERROR（`led` �
 |---|---|
 | `BarCodeReader02.ino` | setup()/loop()・状態遷移・押しボタンの動作・情報ページ・デモ表示 |
 | `AppConfig.{h,cpp}` | `/config.txt`・`/wifi.txt` の読書き（検証・既定値・安全な保存） |
-| `Console.{h,cpp}` | USB シリアルのコンソール（1行ずつのコマンド） |
+| `Console.{h,cpp}` | USB シリアルのコンソール（1行ずつのコマンド・`put` でファイル受信） |
+| `fs_sample/` | `/config.txt`・`/wifi.txt` のサンプル（`data/` にコピーして使う） |
+| `../tools/bcr_fs.py` | PC から FS へファイルを送るツール（USB シリアル） |
 | `Version.h` | 版数（FW_VERSION = 1000〜） |
 | `Pins.h` | ピン定義（基板 V1.00 / 試作を `BOARD_REV` で切替）・LCD の SPI 速度と向き |
 | `Buttons.{h,cpp}` | 押しボタン SW2〜SW5（デバウンス 20ms、押した瞬間・長押しを1回だけ通知） |

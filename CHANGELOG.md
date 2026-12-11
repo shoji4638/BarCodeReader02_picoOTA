@@ -3,6 +3,16 @@
 版数は `BarCodeReader02/Version.h` の `FW_VERSION`。新しいものを上に追加する。
 MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参照。
 
+## v1000 step2（FS 転送）— 2026-12-11（ブランチ ArduinoIDE）
+
+- `fs_sample/config.txt`・`fs_sample/wifi.txt`：設定ファイルのサンプル（説明コメント付き。wifi はダミー）
+- Console: `put <file>` を追加。USB シリアルでファイルを受け取り、安全に保存（.tmp → rename）。
+  設定ファイルならすぐ読み直して反映。ドット詰め・.abort・60秒で中止・16KB 上限
+- `tools/bcr_fs.py`（新規）：PC から put で送る Python ツール（Pico の自動検出、BOM・改行の正規化、putdir, cmd）
+- `.gitignore`：スケッチの `data/`（本物のパスワード入り）を除外、`fs_sample/*.txt` は追跡
+- README 4.5・仕様書 5.2/5.3 に転送方法（ツール / Arduino IDE LittleFS Upload / 貼り付け）
+- 確認: ビルド警告なし。ツールは本体の取り決めをまねた疑似ポートで試験（BOM・CRLF・ドット詰め・サンプルが1バイトも変わらず届く）。**実機での確認はまだ**
+
 ## v1000 step2 — 2026-12-11（ブランチ ArduinoIDE）
 
 開発ステップ2：LittleFS の設定ファイル・USB シリアルコンソール・押しボタンの役割。

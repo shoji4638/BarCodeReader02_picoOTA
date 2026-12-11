@@ -14,6 +14,17 @@ String                 s_line;
 bool                   s_lastCR = false;
 constexpr size_t       MAX_LINE = 200;
 
+// ---- put（ファイル受信）の状態 ----
+// 受信中は1行ずつ s_putBuf に貯め、「.」だけの行で終わり。
+// 「.」で始まる行は送る側で「..」にする（SMTP のドット詰めと同じ）。「.abort」で中止
+constexpr size_t   PUT_MAX_BYTES = 16 * 1024;
+constexpr size_t   PUT_MAX_LINE  = 255;
+constexpr uint32_t PUT_IDLE_MS   = 60000;   // 60秒何も来なければ中止
+bool     s_put = false;
+String   s_putPath, s_putBuf, s_putLine;
+uint16_t s_putLines = 0;
+uint32_t s_putAt = 0;
+
 void notify(uint8_t mask) {
   if (mask && s_onChange) s_onChange(mask);
 }
@@ -35,6 +46,7 @@ void printHelp() {
     "  ls / df                ファイル一覧 / 容量\n"
     "  cat <file>             表示（wifi.txt のパスワードは伏字）\n"
     "  rm <file>              削除\n"
+    "  put <file>             ファイルを受け取って保存（. だけの行で終わり。tools/bcr_fs.py から送る）\n"
     "  format yes             FS を初期化（全ファイルが消える）\n"
     "---- 本体 ----\n"
     "  info                   設定の要約を画面に表示（SW2 と同じ）\n"
@@ -165,6 +177,88 @@ void cmdRm(const String &arg) {
   }
 }
 
+
+bool validFileName(const String &path) {
+  // "/" + 英数字 . _ - だけ、1〜31文字。フォルダは作らない
+  if (path.length() < 2 || path.length() > 32 || path[0] != '/') return false;
+  for (size_t i = 1; i < path.length(); i++) {
+    const char c = path[i];
+    if (!(isalnum((unsigned char)c) || c == '.' || c == '_' || c == '-')) return false;
+  }
+  return !path.endsWith(".tmp");
+}
+
+void putBegin(const String &arg) {
+  const String path = normPath(arg);
+  if (arg.length() == 0 || !validFileName(path)) {
+    Serial.println(F("使い方: put <file>（例 put config.txt。英数字 . _ - のみ、31文字まで）"));
+    return;
+  }
+  if (!g_cfg.fsReady()) { Serial.println(F("NG: FS が使えません")); return; }
+  s_put = true;
+  s_putPath = path;
+  s_putBuf = "";
+  s_putBuf.reserve(2048);
+  s_putLine = "";
+  s_putLines = 0;
+  s_putAt = millis();
+  Serial.println("READY " + path + " : 内容を送ってください。最後に . だけの行（中止は .abort）");
+}
+
+void putAbort(const char *why) {
+  s_put = false;
+  s_putBuf = "";
+  s_putLine = "";
+  Serial.printf("NG: put 中止（%s）\n", why);
+}
+
+void putFinish() {
+  s_put = false;
+  const size_t bytes = s_putBuf.length();
+  if (!AppConfig::writeAtomic(s_putPath.c_str(), s_putBuf)) {
+    s_putBuf = "";
+    Serial.println("NG: 書込み失敗 " + s_putPath);
+    return;
+  }
+  s_putBuf = "";
+  Serial.printf("OK: %s %u bytes, %u lines\n", s_putPath.c_str(), (unsigned)bytes, s_putLines);
+  // 設定ファイルなら読み直して、すぐ反映する
+  if (s_putPath == AppConfig::CONFIG_PATH || s_putPath == AppConfig::WIFI_PATH) {
+    const AppConfig::LoadResult r = g_cfg.load();
+    if (r == AppConfig::LoadResult::Warning) {
+      Serial.println(F("WARN: 読み直しで警告（該当の値は既定値を使用）:"));
+      Serial.println(g_cfg.warnings());
+    } else if (r == AppConfig::LoadResult::Failed) {
+      Serial.println(F("NG: 読み直しに失敗"));
+    } else {
+      Serial.printf("OK: 設定を読み直しました（Wi-Fi %u 件）\n", g_cfg.wifiCount());
+    }
+    notify(0xFF);
+  }
+}
+
+// 受信中の1文字。行がそろったら処理する
+void putChar(char c) {
+  s_putAt = millis();
+  if (c == 0x03) { putAbort("Ctrl+C"); return; }
+  if (c != '\n') {
+    // タブと表示できる文字（UTF-8 の日本語コメントも含む）だけ受ける
+    if ((uint8_t)c < 0x20 && c != '\t') return;
+    if (s_putLine.length() >= PUT_MAX_LINE) { putAbort("1行が長すぎます"); return; }
+    s_putLine += c;
+    return;
+  }
+  String line = s_putLine;
+  s_putLine = "";
+  if (line == ".") { putFinish(); return; }
+  if (line == ".abort") { putAbort("abort"); return; }
+  if (line.startsWith(".")) line.remove(0, 1);          // ドット詰めを戻す
+  if (s_putBuf.length() + line.length() + 1 > PUT_MAX_BYTES) { putAbort("16KB を超えました"); return; }
+  s_putBuf += line;
+  s_putBuf += '\n';
+  s_putLines++;
+}
+
 } // namespace
 
 // ============================================================
@@ -229,6 +323,7 @@ void execute(const String &lineIn) {
   else if (cmd == "df")       cmdDf();
   else if (cmd == "cat")      cmdCat(args);
   else if (cmd == "rm")       cmdRm(args);
+  else if (cmd == "put")      putBegin(args);
   else if (cmd == "format") {
     if (args != "yes") { Serial.println(F("全ファイルを消すときは: format yes")); }
     else {
@@ -244,8 +339,17 @@ void execute(const String &lineIn) {
 }
 
 void poll() {
+  if (s_put && millis() - s_putAt >= PUT_IDLE_MS) { putAbort("60秒 受信なし"); printPrompt(); }
   while (Serial.available()) {
     const char c = (char)Serial.read();
+    if (s_put) {                                      // ファイル受信中（エコーしない）
+      // 行末は LF / CR / CR+LF のどれでもよい（CR+LF の LF は1回分として捨てる）
+      if (c == '\n' && s_lastCR) { s_lastCR = false; continue; }
+      s_lastCR = (c == '\r');
+      putChar(c == '\r' ? '\n' : c);
+      if (!s_put) printPrompt();
+      continue;
+    }
     if (c == '\r' || c == '\n') {
       if (c == '\n' && s_lastCR) { s_lastCR = false; continue; }   // CRLF の LF は無視
       s_lastCR = (c == '\r');

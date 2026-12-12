@@ -168,10 +168,12 @@ ota_enable=1
 ota_url=https://github.com/shoji4638/BarCodeReader02_picoOTA/releases/latest/download/
 setting_code_enable=1      # 0: 設定バーコードを受け付けない（いたずら対策）
 lcd_backlight=100          # LCD の明るさ 10〜100 [%]（SW4 で変えると保存される）
+config_version=2           # 設定ファイルの版（本体が使う。変えない）
 ```
 
 - 知らないキーは無視し、警告をログに出す（起動画面の Config 行に `WARN n`）
 - 足りないキー（版が上がって増えたキー）は既定値を使い、ファイルにも書き足す
+- 移行: `config_version` が無い / 2 未満のファイル（step7 より前の版が作ったもの）は1回だけ、当時の既定値のまま残っている値を新しい既定値に直して保存する（`bt_refresh_key=f5`→`url`、`server_host=10.16.1.41`→`10.16.200.15`）。UF2 を書き込んでも FS は消えないため
 - 保存は `config.txt.tmp` に書いてから rename で置き換える（書込み中に電源が切れても元のファイルが残る）
 - `#` は行頭か、空白の直後にあるときだけコメントの始まりとみなす（値の中の `#` はそのまま）
 - 値の検証: `process_code` は数字2桁、`server_port` は 1〜65535、`bt_type` などは列挙値のどれか。不正な値は既定値に戻して警告を出す

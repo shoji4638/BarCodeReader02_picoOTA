@@ -134,7 +134,10 @@ void BtKeyboard::doRefresh() {
     ok = sendKeys(0, KeyLayout::HK_F5);
     what = "F5";
   }
-  lastResult_ = ok ? (url.length() ? "BT PAGE" : "BT " + what) : String("BT NG");
+  // 結果欄に方法も出す（BT PAGE 42 = 画面を開き直した / BT F5 = 更新だけ）
+  lastResult_ = !ok ? String("BT NG")
+              : url.length() ? "BT PAGE " + g_cfg.processCode()
+              : "BT " + what;
   changed_ = true;
   Serial.printf("[bt] %s %s (%lu ms)\n", ok ? "送信" : "失敗", what.c_str(), (unsigned long)(millis() - t0));
 }

@@ -40,6 +40,7 @@ Raspberry Pi Pico 2 W ＋ シリアルバーコードリーダー ＋ ILI9341 LC
 
 | うまくいかないとき | 確かめること |
 |---|---|
+| 画面は更新されるが工程の画面が開かない（結果欄が黄 `BT F5`） | `bt_refresh_key` が `f5` になっている（step7 より前の版で作られた config.txt）。`Set_BT_KEY_URL` を読むか `set bt_refresh_key url`。工程が 4x / 5x 以外のときも F5 になる。理由はシリアルに出る |
 | URL が `http;//...` や `line=detail` のように崩れる | PC のキーボード設定と `bt_kbd_layout`（jis / us）が合っているか |
 | ひらがなが入る | IME がオンのまま。ブラウザで IME をオフにするか `set bt_refresh_key f5` |
 | 別の画面が開く | アドレスバーの候補が残った。PC の閲覧履歴を消すか、ブラウザを開き直す |

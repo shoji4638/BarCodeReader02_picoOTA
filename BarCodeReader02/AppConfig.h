@@ -26,6 +26,7 @@ enum class CfgKey : uint8_t {
   LcdBacklight,
   BtKbdLayout,
   WebBaseUrl,
+  ConfigVersion,
   Count
 };
 

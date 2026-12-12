@@ -40,6 +40,7 @@ const KeyDef KEYS[(uint8_t)CfgKey::Count] = {
   {"lcd_backlight",       "100",         VType::Int,  10, 100,  nullptr,          CG_UI,     "LCD の明るさ [%] (10〜100)"},
   {"bt_kbd_layout",       "jis",         VType::Enum, 0, 0,     "jis|us",         CG_BT,     "PC のキーボード設定 jis（日本語 106/109）| us（英語 101/104）。URL の記号を打ち分ける"},
   {"web_base_url",        "",            VType::Str,  0, 100,   nullptr,          CG_BT,     "画面の URL の頭（空なら http://<server_host>/。例 http://10.16.200.15/）"},
+  {"config_version",      "2",           VType::Int,  1, 99,    nullptr,          CG_MISC,   "設定ファイルの版（本体が使う。変えない）"},
 };
 
 bool isPrintableAscii(const String &s) {
@@ -217,7 +218,23 @@ bool AppConfig::loadConfig(bool *created) {
     seen[idx] = true;
   }
   f.close();
-  // 版が上がってキーが増えたとき：足りないキーは既定値のまま。ファイルにも書き足しておく
+  // ---- 古い版の config.txt からの移行（UF2 の書込みでは FS が消えないため）----
+  // config_version が無い / 1 = 版2（2026-12-12）より前に作られたファイル。
+  // そのころの既定値のまま残っている値だけを今の既定値に置き換える（自分で変えた値はそのまま）
+  const bool oldFile = !seen[(uint8_t)CfgKey::ConfigVersion] || vals_[(uint8_t)CfgKey::ConfigVersion].toInt() < 2;
+  if (oldFile) {
+    vals_[(uint8_t)CfgKey::ConfigVersion] = KEYS[(uint8_t)CfgKey::ConfigVersion].def;
+    seen[(uint8_t)CfgKey::ConfigVersion] = false;   // 下の「足りないキー」と同じく保存させる
+    if (vals_[(uint8_t)CfgKey::BtRefreshKey] == "f5") {
+      vals_[(uint8_t)CfgKey::BtRefreshKey] = "url";
+      Serial.println(F("[cfg] 移行: bt_refresh_key f5 -> url（工程の画面を開き直す）"));
+    }
+    if (vals_[(uint8_t)CfgKey::ServerHost] == "10.16.1.41") {
+      vals_[(uint8_t)CfgKey::ServerHost] = KEYS[(uint8_t)CfgKey::ServerHost].def;
+      Serial.printf("[cfg] 移行: server_host 10.16.1.41 -> %s\n", KEYS[(uint8_t)CfgKey::ServerHost].def);
+    }
+  }
+  // 版が上がってキーが増えたとき：足りないキーは既定値のまま。ファイルにも書き足しておく（移行した値も保存される）
   bool missing = false;
   for (uint8_t i = 0; i < (uint8_t)CfgKey::Count; i++) if (!seen[i]) missing = true;
   if (missing) {

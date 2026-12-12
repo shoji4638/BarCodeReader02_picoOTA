@@ -34,3 +34,4 @@ ota_url=https://github.com/shoji4638/BarCodeReader02_picoOTA/releases/latest/dow
 # ---- その他 -------------------------------------------------
 setting_code_enable=1       # 0: 設定バーコード（Set_～ / WIFI:）を受け付けない
 lcd_backlight=100           # LCD の明るさ [%] 10〜100
+config_version=2               # 設定ファイルの版（本体が使う。変えない）

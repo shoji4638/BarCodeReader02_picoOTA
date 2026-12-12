@@ -410,7 +410,20 @@ static void btTest() {
   Ui::setResult(ResultKind::Info, "BT TEST...");
   g_bt.requestRefresh(true);
   g_bt.update();                      // すぐ送る（1〜3秒）
-  Ui::setResult(g_bt.lastResult() == "BT NG" ? ResultKind::Ng : ResultKind::Ok, g_bt.lastResult());
+  const String &br = g_bt.lastResult();
+  if (br == "BT NG") {
+    Ui::setResult(ResultKind::Ng, br);
+  } else if (br.startsWith("BT PAGE")) {
+    Ui::setResult(ResultKind::Ok, br);
+  } else {
+    // F5 / Ctrl+R で更新しただけ。画面を開き直さなかった理由をシリアルに出す
+    Ui::setResult(ResultKind::Warn, br);
+    if (!g_cfg.btKeyUrl())
+      Serial.printf("[bt] bt_refresh_key=%s のため更新だけ。画面を開くには Set_BT_KEY_URL か set bt_refresh_key url\n",
+                    g_cfg.get(CfgKey::BtRefreshKey).c_str());
+    else
+      Serial.printf("[bt] 工程 %s には開く画面が無い（4x / 5x のみ）ため F5\n", g_cfg.processCode().c_str());
+  }
   g_readyAt = millis();
   g_readyPending = true;
 }

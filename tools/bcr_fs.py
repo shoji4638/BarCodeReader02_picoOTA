@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ============================================================
-#  bcr_fs.py  ―  BarCodeReader02（Arduino 版）の FS へ USB シリアルでファイルを送る
+#  bcr_fs.py  ―  BarCodeReader02（Arduino 版）の FS へ USB シリアル / Wi-Fi でファイルを送る
 # ------------------------------------------------------------
 #  本体のコンソールの put コマンドを使う。FS 全体は消さず、指定したファイルだけを
 #  置き換える（Arduino IDE の LittleFS Upload は FS 全体を書き換える）。
@@ -19,6 +19,12 @@
 #    python bcr_fs.py cmd "cat /config.txt"
 #    python bcr_fs.py -p COM5 put config.txt     … ポートを指定（Linux/Mac は /dev/ttyACM0 など）
 #
+#  Wi-Fi 越し（リモートコンソール。本体で remote_enable=1 と remote_password を設定しておく）:
+#    python bcr_fs.py --host 10.16.200.123 cmd show          … パスワードは聞かれる
+#    python bcr_fs.py --host 10.16.200.123:2323 put config.txt
+#    （パスワードは --password か 環境変数 BCR_PASSWORD でも渡せる）
+#    ※ Wi-Fi 越しに wifi.txt を送ると、本体はすぐつなぎ直すことがある（今の AP が消えたとき）
+#
 #  送り方（本体側の取り決め, Console.cpp）:
 #    "put /name" → 本体が "READY" → 1行ずつ送る → "." だけの行で終わり → "OK: ..." / "NG: ..."
 #    "." で始まる行は先頭に "." を足して送る（ドット詰め）。最大 16KB, 1行 255 バイト
@@ -28,11 +34,15 @@ import os
 import sys
 import time
 
+import getpass
+import socket
+
 try:
     import serial
     from serial.tools import list_ports
-except ImportError:
-    sys.exit("pyserial がありません:  pip install pyserial")
+except ImportError:          # Wi-Fi 越し（--host）だけなら pyserial は要らない
+    serial = None
+    list_ports = None
 
 RPI_VID = 0x2E8A          # Raspberry Pi（Pico / Pico 2 W）の USB ベンダー ID
 MAX_BYTES = 16 * 1024
@@ -41,11 +51,81 @@ PROMPT = b"\n> "
 SEND_FILES = ("config.txt", "wifi.txt")
 
 
+def need_serial():
+    if serial is None:
+        sys.exit("pyserial がありません:  pip install pyserial（Wi-Fi 越しなら --host）")
+
+
+class TcpPort:
+    """リモートコンソール（TCP）を pyserial と同じ使い方にする"""
+    def __init__(self, host, port, password):
+        try:
+            self.s = socket.create_connection((host, port), timeout=5)
+        except OSError as e:
+            sys.exit(f"{host}:{port} につながりません（remote_enable=1 ですか？ Wi-Fi は？）: {e}")
+        self.s.settimeout(0.1)
+        self.pending = b""
+        print(f"[tcp] {host}:{port}")
+        raw = read_until(self, [b"password: ", b"BUSY", b"LOCKED"], 5.0)
+        if b"password: " not in raw:
+            show(raw)
+            sys.exit("ログインできません（他の端末が接続中 / パスワード違いで 60秒 停止中）")
+        self.write(password.encode("utf-8") + b"\r\n")
+        raw = read_until(self, [b"OK", b"NG"], 5.0)
+        if b"OK" not in raw:
+            sys.exit("パスワードが違います")
+        read_until(self, [PROMPT], 2.0)        # ログインのあいさつとプロンプトを読み捨てる
+
+    def read(self, n):
+        if self.pending:
+            b, self.pending = self.pending[:n], self.pending[n:]
+            return b
+        try:
+            b = self.s.recv(n)
+        except socket.timeout:
+            return b""
+        except OSError:
+            return b""
+        if not b:                              # 相手が切った
+            time.sleep(0.1)
+        return b
+
+    def write(self, data):
+        self.s.sendall(data)
+
+    def flush(self):
+        pass
+
+    def reset_input_buffer(self):
+        self.pending = b""
+        end = time.time() + 0.2
+        while time.time() < end and self.read(4096):
+            pass
+
+    def close(self):
+        try:
+            self.write(b"exit\r\n")
+            time.sleep(0.2)
+        except OSError:
+            pass
+        self.s.close()
+
+
+def open_tcp(spec, password):
+    host, _, port = spec.partition(":")
+    port = int(port) if port else 2323
+    if password is None:
+        password = os.environ.get("BCR_PASSWORD") or getpass.getpass(f"{host} のパスワード: ")
+    return TcpPort(host, port, password)
+
+
 def find_ports():
+    need_serial()
     return [p for p in list_ports.comports() if p.vid == RPI_VID]
 
 
 def open_port(name):
+    need_serial()
     if not name:
         ports = find_ports()
         if not ports:
@@ -157,6 +237,8 @@ def put_file(ser, local, remote=None):
 def main():
     ap = argparse.ArgumentParser(description="BarCodeReader02 の FS へファイルを送る")
     ap.add_argument("-p", "--port", help="シリアルポート（省略時は Pico を自動で探す）")
+    ap.add_argument("--host", help="Wi-Fi 越しにつなぐ: IP[:ポート]（ポート省略時 2323）")
+    ap.add_argument("--password", help="リモートのパスワード（省略時は BCR_PASSWORD か入力）")
     sub = ap.add_subparsers(dest="op", required=True)
     sub.add_parser("ports", help="接続中の Pico を表示")
     p = sub.add_parser("put", help="1ファイル送る")
@@ -176,7 +258,7 @@ def main():
             print("見つかりません")
         return
 
-    ser = open_port(a.port)
+    ser = open_tcp(a.host, a.password) if a.host else open_port(a.port)
     try:
         if a.op == "put":
             sys.exit(0 if put_file(ser, a.local, a.remote) else 1)

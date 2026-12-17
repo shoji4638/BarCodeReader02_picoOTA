@@ -2,6 +2,7 @@
 //  Sender.cpp  ―  サーバーへの送信（Sender.h 参照）
 // ============================================================
 #include "Sender.h"
+#include "ConOut.h"
 #include "AppConfig.h"
 #include "NetManager.h"
 
@@ -42,7 +43,7 @@ void Sender::finish(SendResult r) {
   done_ = true;
   if (r != SendResult::NoWifi) nSent_++;
   if (isRegistered(r)) nOk_++; else nNg_++;
-  Serial.printf("[send] %s  reply=\"%s\"  %lu ms\n", resultName(r), reply_.c_str(), (unsigned long)elapsed_);
+  Con.printf("[send] %s  reply=\"%s\"  %lu ms\n", resultName(r), reply_.c_str(), (unsigned long)elapsed_);
 }
 
 bool Sender::start(const String &code) {
@@ -62,13 +63,13 @@ bool Sender::start(const String &code) {
   rp2040.wdt_reset();
   if (!ip.fromString(host)) {
     if (!WiFi.hostByName(host.c_str(), ip, (int)tmo)) {
-      Serial.println("[send] DNS で引けません: " + host);
+      Con.println("[send] DNS で引けません: " + host);
       finish(SendResult::ConnectFail);
       return true;
     }
     rp2040.wdt_reset();
   }
-  Serial.printf("[send] %s:%u <- \"%s\"\n", ip.toString().c_str(), g_cfg.serverPort(), payload_.c_str());
+  Con.printf("[send] %s:%u <- \"%s\"\n", ip.toString().c_str(), g_cfg.serverPort(), payload_.c_str());
 
   client_.setTimeout(tmo);                    // connect() はこの時間まで止まる
   const int ok = client_.connect(ip, g_cfg.serverPort());
@@ -78,7 +79,7 @@ bool Sender::start(const String &code) {
 
   const String line = payload_ + "\n";
   if (client_.write((const uint8_t *)line.c_str(), line.length()) != line.length()) {
-    Serial.println(F("[send] 送信できませんでした"));
+    Con.println(F("[send] 送信できませんでした"));
     finish(SendResult::ConnectFail);
     return true;
   }

@@ -6,14 +6,18 @@
 #include "NetManager.h"
 #include "Scanner.h"
 #include "Version.h"
+#include "ConOut.h"
+#include "RemoteConsole.h"
 #include <LittleFS.h>
 
 namespace {
 
 Console::AppHandler    s_app = nullptr;
 Console::ChangeHandler s_onChange = nullptr;
-String                 s_line;
-bool                   s_lastCR = false;
+// 入力元ごとの入力途中の行
+struct LineState { String line; bool lastCR = false; };
+LineState              s_ls[2];
+Console::Src           s_cur = Console::Src::Usb;   // 実行中のコマンドの入力元
 constexpr size_t       MAX_LINE = 200;
 
 // ---- put（ファイル受信）の状態 ----
@@ -23,6 +27,7 @@ constexpr size_t   PUT_MAX_BYTES = 16 * 1024;
 constexpr size_t   PUT_MAX_LINE  = 255;
 constexpr uint32_t PUT_IDLE_MS   = 60000;   // 60秒何も来なければ中止
 bool     s_put = false;
+Console::Src s_putSrc = Console::Src::Usb;   // put を始めた入力元（その入力元の文字だけ受け取る）
 String   s_putPath, s_putBuf, s_putLine;
 uint16_t s_putLines = 0;
 uint32_t s_putAt = 0;
@@ -32,7 +37,7 @@ void notify(uint8_t mask) {
 }
 
 void printHelp() {
-  Serial.println(F(
+  Con.println(F(
     "---- 設定 ----\n"
     "  show                   全設定を表示（パスワードは伏字）\n"
     "  keys                   設定キーの一覧と説明\n"
@@ -49,7 +54,7 @@ void printHelp() {
     "  wifi clear yes         すべて削除\n"
     "---- ファイル ----\n"
     "  ls / df                ファイル一覧 / 容量\n"
-    "  cat <file>             表示（wifi.txt のパスワードは伏字）\n"
+    "  cat <file>             表示（パスワードは伏字）\n"
     "  rm <file>              削除\n"
     "  put <file>             ファイルを受け取って保存（. だけの行で終わり。tools/bcr_fs.py から送る）\n"
     "  format yes             FS を初期化（全ファイルが消える）\n"
@@ -62,25 +67,29 @@ void printHelp() {
     "  bt [test|unpair yes]   Bluetooth の状態 / 更新キーを1回送る / ペアリング消去\n"
     "  reboot                 再起動\n"
     "  scan <text>            リーダーで読んだときと同じ処理（scan だけなら受信件数）\n"
+    "---- リモート（Wi-Fi の TCP） ----\n"
+    "  remote                 状態（待受け・接続中の相手・ログイン回数）\n"
+    "  remote kick            接続中のリモートを切る\n"
+    "  exit / quit            （リモートから）切断する\n"
     "  ota                    （ステップ8 で実装）"));
 }
 
 void cmdShow() {
-  Serial.printf("%s v%d %s\n", FW_NAME, FW_VERSION, FW_STAGE);
-  Serial.println(F("---- /config.txt ----"));
+  Con.printf("%s v%d %s\n", FW_NAME, FW_VERSION, FW_STAGE);
+  Con.println(F("---- /config.txt ----"));
   for (uint8_t i = 0; i < (uint8_t)CfgKey::Count; i++) {
-    Serial.printf("  %-20s = %s\n", AppConfig::keyName((CfgKey)i), g_cfg.get((CfgKey)i).c_str());
+    Con.printf("  %-20s = %s\n", AppConfig::keyName((CfgKey)i), g_cfg.shown((CfgKey)i).c_str());
   }
-  Serial.printf("---- /wifi.txt (%u/%u) ----\n", g_cfg.wifiCount(), AppConfig::MAX_WIFI);
+  Con.printf("---- /wifi.txt (%u/%u) ----\n", g_cfg.wifiCount(), AppConfig::MAX_WIFI);
   for (uint8_t i = 0; i < g_cfg.wifiCount(); i++) {
-    Serial.printf("  %u: %-32s %s\n", i + 1, g_cfg.wifi(i).ssid.c_str(), AppConfig::mask(g_cfg.wifi(i).pass).c_str());
+    Con.printf("  %u: %-32s %s\n", i + 1, g_cfg.wifi(i).ssid.c_str(), AppConfig::mask(g_cfg.wifi(i).pass).c_str());
   }
-  if (g_cfg.wifiCount() == 0) Serial.println(F("  (未登録)"));
+  if (g_cfg.wifiCount() == 0) Con.println(F("  (未登録)"));
 }
 
 void cmdKeys() {
   for (uint8_t i = 0; i < (uint8_t)CfgKey::Count; i++) {
-    Serial.printf("  %-20s %s\n", AppConfig::keyName((CfgKey)i), AppConfig::keyHelp((CfgKey)i));
+    Con.printf("  %-20s %s\n", AppConfig::keyName((CfgKey)i), AppConfig::keyHelp((CfgKey)i));
   }
 }
 
@@ -93,13 +102,13 @@ void cmdSet(const String &args) {
   val.trim();
   if (val.length() >= 2 && val[0] == '"' && val[val.length() - 1] == '"') val = val.substring(1, val.length() - 1);
   const int8_t k = AppConfig::findKey(key);
-  if (k < 0) { Serial.println("知らないキー: " + key + "（keys で一覧）"); return; }
+  if (k < 0) { Con.println("知らないキー: " + key + "（keys で一覧）"); return; }
   uint8_t mask = 0;
   const String err = g_cfg.set((CfgKey)k, val, &mask);
-  if (err.length()) { Serial.println("NG: " + err); return; }
-  if (!mask) { Serial.println(F("変更なし")); return; }
-  if (!g_cfg.save()) { Serial.println(F("NG: 保存できませんでした")); return; }
-  Serial.printf("OK: %s = %s\n", key.c_str(), val.c_str());
+  if (err.length()) { Con.println("NG: " + err); return; }
+  if (!mask) { Con.println(F("変更なし")); return; }
+  if (!g_cfg.save()) { Con.println(F("NG: 保存できませんでした")); return; }
+  Con.printf("OK: %s = %s\n", key.c_str(), AppConfig::isSecret((CfgKey)k) ? AppConfig::mask(val).c_str() : val.c_str());
   notify(mask);
 }
 
@@ -107,40 +116,40 @@ void cmdWifi(const String &args) {
   String t[4];
   const uint8_t n = Console::split(args, t, 4);
   if (n == 0 || t[0] == "list") {
-    if (g_cfg.wifiCount() == 0) { Serial.println(F("(未登録)")); return; }
+    if (g_cfg.wifiCount() == 0) { Con.println(F("(未登録)")); return; }
     for (uint8_t i = 0; i < g_cfg.wifiCount(); i++)
-      Serial.printf("  %u: %-32s %s\n", i + 1, g_cfg.wifi(i).ssid.c_str(), AppConfig::mask(g_cfg.wifi(i).pass).c_str());
+      Con.printf("  %u: %-32s %s\n", i + 1, g_cfg.wifi(i).ssid.c_str(), AppConfig::mask(g_cfg.wifi(i).pass).c_str());
     return;
   }
   if (t[0] == "status") { g_net.printStatus(); return; }
   if (t[0] == "scan")   { g_net.requestScanPrint(); return; }
-  if (t[0] == "reconnect") { Serial.println(F("つなぎ直します")); g_net.reconnectNow(); return; }
+  if (t[0] == "reconnect") { Con.println(F("つなぎ直します")); g_net.reconnectNow(); return; }
   if (t[0] == "add") {
-    if (n < 2 || n > 3) { Serial.println(F("使い方: wifi add <ssid> <pass>（空白を含むときは \"...\"）")); return; }
+    if (n < 2 || n > 3) { Con.println(F("使い方: wifi add <ssid> <pass>（空白を含むときは \"...\"）")); return; }
     const String err = g_cfg.wifiAdd(t[1], n == 3 ? t[2] : String(""));
-    if (err.length()) { Serial.println("NG: " + err); return; }
-    if (!g_cfg.saveWifi()) { Serial.println(F("NG: 保存できませんでした")); return; }
-    Serial.println("OK: 追加 " + t[1]);
+    if (err.length()) { Con.println("NG: " + err); return; }
+    if (!g_cfg.saveWifi()) { Con.println(F("NG: 保存できませんでした")); return; }
+    Con.println("OK: 追加 " + t[1]);
     notify(CG_WIFI);
     return;
   }
   if (t[0] == "del") {
     const long i = t[1].toInt();
-    if (n != 2 || i < 1 || !g_cfg.wifiRemove((uint8_t)(i - 1))) { Serial.println(F("使い方: wifi del <n>（n は wifi list の番号）")); return; }
+    if (n != 2 || i < 1 || !g_cfg.wifiRemove((uint8_t)(i - 1))) { Con.println(F("使い方: wifi del <n>（n は wifi list の番号）")); return; }
     g_cfg.saveWifi();
-    Serial.printf("OK: %ld 番を削除\n", i);
+    Con.printf("OK: %ld 番を削除\n", i);
     notify(CG_WIFI);
     return;
   }
   if (t[0] == "clear") {
-    if (t[1] != "yes") { Serial.println(F("すべて消すときは: wifi clear yes")); return; }
+    if (t[1] != "yes") { Con.println(F("すべて消すときは: wifi clear yes")); return; }
     g_cfg.wifiClear();
     g_cfg.saveWifi();
-    Serial.println(F("OK: すべて削除"));
+    Con.println(F("OK: すべて削除"));
     notify(CG_WIFI);
     return;
   }
-  Serial.println(F("使い方: wifi list | status | scan | reconnect | add <ssid> <pass> | del <n> | clear yes"));
+  Con.println(F("使い方: wifi list | status | scan | reconnect | add <ssid> <pass> | del <n> | clear yes"));
 }
 
 String normPath(const String &p) { return p.startsWith("/") ? p : "/" + p; }
@@ -149,41 +158,55 @@ void cmdLs() {
   Dir d = LittleFS.openDir("/");
   uint16_t n = 0;
   while (d.next()) {
-    Serial.printf("  %-24s %8u\n", d.fileName().c_str(), (unsigned)d.fileSize());
+    Con.printf("  %-24s %8u\n", d.fileName().c_str(), (unsigned)d.fileSize());
     n++;
   }
-  if (!n) Serial.println(F("  (ファイルなし)"));
+  if (!n) Con.println(F("  (ファイルなし)"));
 }
 
 void cmdDf() {
   FSInfo i;
-  if (!LittleFS.info(i)) { Serial.println(F("FS が使えません")); return; }
-  Serial.printf("LittleFS: %u / %u bytes used (%u%%)\n", (unsigned)i.usedBytes, (unsigned)i.totalBytes,
+  if (!LittleFS.info(i)) { Con.println(F("FS が使えません")); return; }
+  Con.printf("LittleFS: %u / %u bytes used (%u%%)\n", (unsigned)i.usedBytes, (unsigned)i.totalBytes,
                 (unsigned)(i.totalBytes ? i.usedBytes * 100 / i.totalBytes : 0));
 }
 
 void cmdCat(const String &arg) {
   const String path = normPath(arg);
   File f = LittleFS.open(path, "r");
-  if (!f) { Serial.println("ありません: " + path); return; }
+  if (!f) { Con.println("ありません: " + path); return; }
   const bool isWifi = path == AppConfig::WIFI_PATH;
+  const bool isCfg  = path == AppConfig::CONFIG_PATH;
   while (f.available()) {
     String line = f.readStringUntil('\n');
     if (isWifi && line.length() && line[0] != '#') {       // パスワードは伏字
       const int c = line.indexOf(',');
       if (c > 0) line = line.substring(0, c + 1) + AppConfig::mask(line.substring(c + 1));
     }
-    Serial.println(line);
+    if (isCfg) {                                          // remote_password=... も伏字
+      const int eq = line.indexOf('=');
+      String k = eq > 0 ? line.substring(0, eq) : String("");
+      k.trim();
+      if (eq > 0 && AppConfig::isSecretKey(k)) {
+        String v = line.substring(eq + 1);
+        const int h = v.indexOf(" #");
+        const String cm = h >= 0 ? v.substring(h) : String("");
+        if (h >= 0) v = v.substring(0, h);
+        v.trim();
+        line = line.substring(0, eq + 1) + AppConfig::mask(v) + cm;
+      }
+    }
+    Con.println(line);
   }
   f.close();
 }
 
 void cmdRm(const String &arg) {
   const String path = normPath(arg);
-  if (!LittleFS.exists(path)) { Serial.println("ありません: " + path); return; }
-  Serial.println(LittleFS.remove(path) ? "OK: 削除 " + path : "NG: 削除できません " + path);
+  if (!LittleFS.exists(path)) { Con.println("ありません: " + path); return; }
+  Con.println(LittleFS.remove(path) ? "OK: 削除 " + path : "NG: 削除できません " + path);
   if (path == AppConfig::CONFIG_PATH || path == AppConfig::WIFI_PATH) {
-    Serial.println(F("※ 設定ファイルを消しました。再起動すると既定値で作り直します"));
+    Con.println(F("※ 設定ファイルを消しました。再起動すると既定値で作り直します"));
   }
 }
 
@@ -201,25 +224,26 @@ bool validFileName(const String &path) {
 void putBegin(const String &arg) {
   const String path = normPath(arg);
   if (arg.length() == 0 || !validFileName(path)) {
-    Serial.println(F("使い方: put <file>（例 put config.txt。英数字 . _ - のみ、31文字まで）"));
+    Con.println(F("使い方: put <file>（例 put config.txt。英数字 . _ - のみ、31文字まで）"));
     return;
   }
-  if (!g_cfg.fsReady()) { Serial.println(F("NG: FS が使えません")); return; }
+  if (!g_cfg.fsReady()) { Con.println(F("NG: FS が使えません")); return; }
   s_put = true;
+  s_putSrc = s_cur;
   s_putPath = path;
   s_putBuf = "";
   s_putBuf.reserve(2048);
   s_putLine = "";
   s_putLines = 0;
   s_putAt = millis();
-  Serial.println("READY " + path + " : 内容を送ってください。最後に . だけの行（中止は .abort）");
+  Con.println("READY " + path + " : 内容を送ってください。最後に . だけの行（中止は .abort）");
 }
 
 void putAbort(const char *why) {
   s_put = false;
   s_putBuf = "";
   s_putLine = "";
-  Serial.printf("NG: put 中止（%s）\n", why);
+  Con.printf("NG: put 中止（%s）\n", why);
 }
 
 void putFinish() {
@@ -227,21 +251,21 @@ void putFinish() {
   const size_t bytes = s_putBuf.length();
   if (!AppConfig::writeAtomic(s_putPath.c_str(), s_putBuf)) {
     s_putBuf = "";
-    Serial.println("NG: 書込み失敗 " + s_putPath);
+    Con.println("NG: 書込み失敗 " + s_putPath);
     return;
   }
   s_putBuf = "";
-  Serial.printf("OK: %s %u bytes, %u lines\n", s_putPath.c_str(), (unsigned)bytes, s_putLines);
+  Con.printf("OK: %s %u bytes, %u lines\n", s_putPath.c_str(), (unsigned)bytes, s_putLines);
   // 設定ファイルなら読み直して、すぐ反映する
   if (s_putPath == AppConfig::CONFIG_PATH || s_putPath == AppConfig::WIFI_PATH) {
     const AppConfig::LoadResult r = g_cfg.load();
     if (r == AppConfig::LoadResult::Warning) {
-      Serial.println(F("WARN: 読み直しで警告（該当の値は既定値を使用）:"));
-      Serial.println(g_cfg.warnings());
+      Con.println(F("WARN: 読み直しで警告（該当の値は既定値を使用）:"));
+      Con.println(g_cfg.warnings());
     } else if (r == AppConfig::LoadResult::Failed) {
-      Serial.println(F("NG: 読み直しに失敗"));
+      Con.println(F("NG: 読み直しに失敗"));
     } else {
-      Serial.printf("OK: 設定を読み直しました（Wi-Fi %u 件）\n", g_cfg.wifiCount());
+      Con.printf("OK: 設定を読み直しました（Wi-Fi %u 件）\n", g_cfg.wifiCount());
     }
     notify(0xFF);
   }
@@ -277,10 +301,10 @@ namespace Console {
 void begin(AppHandler app, ChangeHandler onChange) {
   s_app = app;
   s_onChange = onChange;
-  s_line.reserve(MAX_LINE);
+  for (auto &l : s_ls) l.line.reserve(MAX_LINE);
 }
 
-void printPrompt() { Serial.print(F("> ")); }
+void printPrompt() { Con.print(F("> ")); }
 
 uint8_t split(const String &s, String out[], uint8_t max) {
   uint8_t n = 0;
@@ -316,15 +340,15 @@ void execute(const String &lineIn) {
   else if (cmd == "keys")     cmdKeys();
   else if (cmd == "get") {
     const int8_t k = AppConfig::findKey(args);
-    if (k < 0) Serial.println("知らないキー: " + args);
-    else Serial.printf("%s = %s\n", AppConfig::keyName((CfgKey)k), g_cfg.get((CfgKey)k).c_str());
+    if (k < 0) Con.println("知らないキー: " + args);
+    else Con.printf("%s = %s\n", AppConfig::keyName((CfgKey)k), g_cfg.shown((CfgKey)k).c_str());
   }
   else if (cmd == "set")      cmdSet(args);
   else if (cmd == "defaults") {
-    if (args != "yes") { Serial.println(F("既定値に戻すときは: defaults yes")); }
+    if (args != "yes") { Con.println(F("既定値に戻すときは: defaults yes")); }
     else {
       g_cfg.resetDefaults();
-      Serial.println(g_cfg.save() ? F("OK: 既定値に戻しました") : F("NG: 保存できませんでした"));
+      Con.println(g_cfg.save() ? F("OK: 既定値に戻しました") : F("NG: 保存できませんでした"));
       notify(0xFF);
     }
   }
@@ -335,63 +359,119 @@ void execute(const String &lineIn) {
   else if (cmd == "rm")       cmdRm(args);
   else if (cmd == "put")      putBegin(args);
   else if (cmd == "format") {
-    if (args != "yes") { Serial.println(F("全ファイルを消すときは: format yes")); }
+    if (args != "yes") { Con.println(F("全ファイルを消すときは: format yes")); }
     else {
       LittleFS.end();
       const bool ok = LittleFS.format() && LittleFS.begin();
-      Serial.println(ok ? F("OK: フォーマットしました。設定を作り直すには reboot") : F("NG: フォーマットできませんでした"));
+      Con.println(ok ? F("OK: フォーマットしました。設定を作り直すには reboot") : F("NG: フォーマットできませんでした"));
     }
   }
-  else if (cmd == "ota")      Serial.println(F("OTA はステップ8で実装します"));
+  else if (cmd == "ota")      Con.println(F("OTA はステップ8で実装します"));
   else if (cmd == "scan") {
     if (args.length() == 0) {
-      Serial.printf("reader: %lu 件受信, 待ち行列あふれ %lu 件, 長すぎ %lu 件\n", (unsigned long)g_scanner.received(),
+      Con.printf("reader: %lu 件受信, 待ち行列あふれ %lu 件, 長すぎ %lu 件\n", (unsigned long)g_scanner.received(),
                     (unsigned long)g_scanner.dropped(), (unsigned long)g_scanner.truncated());
-      Serial.println(F("使い方: scan <text>  … リーダーで読んだときと同じ処理をする（例 scan Set_PROCESS_45）"));
+      Con.println(F("使い方: scan <text>  … リーダーで読んだときと同じ処理をする（例 scan Set_PROCESS_45）"));
     } else {
       // コンソールは表示できる ASCII しか受け付けないので、そのまま入れられる
-      Serial.println(g_scanner.inject(args) ? F("OK: 読取として受け付けました") : F("NG: 待ち行列がいっぱいです"));
+      Con.println(g_scanner.inject(args) ? F("OK: 読取として受け付けました") : F("NG: 待ち行列がいっぱいです"));
     }
   }
+  else if (cmd == "exit" || cmd == "quit") {
+    if (s_cur == Src::Net) RemoteConsole::close("exit");
+    else Con.println(F("exit はリモートから使うコマンドです"));
+  }
+  else if (cmd == "remote") {
+    if (args == "kick") {
+      if (RemoteConsole::sessionActive() || RemoteConsole::peer().length()) RemoteConsole::close("remote kick");
+      else Con.println(F("接続中のリモートはありません"));
+    } else RemoteConsole::printStatus();
+  }
   else if (s_app && s_app(cmd, args)) { /* 本体側で処理済み */ }
-  else Serial.println("知らないコマンド: " + cmd + "（help で一覧）");
+  else Con.println("知らないコマンド: " + cmd + "（help で一覧）");
+}
+
+Src current() { return s_cur; }
+
+void sourceClosed(Src src) {
+  if (s_put && s_putSrc == src) putAbort("リモート切断");
+  s_ls[(uint8_t)src].line = "";
+  s_ls[(uint8_t)src].lastCR = false;
+}
+
+// 他の入力元のログ用に、パスワードを伏せたコマンド行
+static String auditLine(const String &line) {
+  String t[3];
+  const uint8_t n = split(line, t, 3);
+  String c = n ? t[0] : String("");
+  c.toLowerCase();
+  if (c == "wifi" && n >= 2 && t[1] == "add") return "wifi add " + (n >= 3 ? t[2] : String("")) + " ****";
+  if (c == "set" && n >= 2 && AppConfig::isSecretKey(t[1])) return "set " + t[1] + " ****";
+  return line;
+}
+
+void feed(char c, Src src) {
+  LineState &ls = s_ls[(uint8_t)src];
+  const bool echo = (src == Src::Usb);     // リモートは相手側（telnet など）が表示する
+  if (s_put) {
+    if (src != s_putSrc) {                  // 他の入力元が put 中。行の区切りで断る
+      if (c == '\r' || c == '\n') {
+        static const char msg[] = "\r\n(put 受信中のため受け付けません)\r\n";
+        if (echo) Serial.print(msg);
+        else RemoteConsole::mirror((const uint8_t *)msg, sizeof(msg) - 1);
+      }
+      return;
+    }
+    // ファイル受信中（エコーしない）
+    // 行末は LF / CR / CR+LF のどれでもよい（CR+LF の LF は1回分として捨てる）
+    if (c == '\n' && ls.lastCR) { ls.lastCR = false; return; }
+    ls.lastCR = (c == '\r');
+    s_cur = src;
+    putChar(c == '\r' ? '\n' : c);
+    if (!s_put) printPrompt();
+    return;
+  }
+  if (c == '\r' || c == '\n') {
+    if (c == '\n' && ls.lastCR) { ls.lastCR = false; return; }   // CRLF の LF は無視
+    ls.lastCR = (c == '\r');
+    const String line = ls.line;
+    ls.line = "";
+    // どこから打ったコマンドかを、もう一方にも見せる
+    String t = line; t.trim();
+    if (src == Src::Usb) {
+      Serial.println();
+      if (t.length() && RemoteConsole::sessionActive()) {
+        const String a = "[usb] " + auditLine(t) + "\r\n";
+        RemoteConsole::mirror((const uint8_t *)a.c_str(), a.length());
+      }
+    } else {
+      RemoteConsole::mirror((const uint8_t *)"\r\n", 2);
+      if (t.length()) Serial.println("\n[remote] > " + auditLine(t));
+    }
+    s_cur = src;
+    execute(line);
+    if (src == Src::Net && !RemoteConsole::sessionActive()) { s_cur = Src::Usb; return; }   // exit で切れた
+    printPrompt();
+    s_cur = Src::Usb;
+    return;
+  }
+  ls.lastCR = false;
+  if (c == '\b' || c == 0x7F) {                     // BackSpace
+    if (ls.line.length()) {
+      ls.line.remove(ls.line.length() - 1);
+      if (echo) Serial.print(F("\b \b"));
+    }
+    return;
+  }
+  if (c < 0x20 || c > 0x7E) return;                 // 制御文字・非 ASCII は捨てる
+  if (ls.line.length() >= MAX_LINE) return;
+  ls.line += c;
+  if (echo) Serial.print(c);                        // エコー（USB だけ）
 }
 
 void poll() {
   if (s_put && millis() - s_putAt >= PUT_IDLE_MS) { putAbort("60秒 受信なし"); printPrompt(); }
-  while (Serial.available()) {
-    const char c = (char)Serial.read();
-    if (s_put) {                                      // ファイル受信中（エコーしない）
-      // 行末は LF / CR / CR+LF のどれでもよい（CR+LF の LF は1回分として捨てる）
-      if (c == '\n' && s_lastCR) { s_lastCR = false; continue; }
-      s_lastCR = (c == '\r');
-      putChar(c == '\r' ? '\n' : c);
-      if (!s_put) printPrompt();
-      continue;
-    }
-    if (c == '\r' || c == '\n') {
-      if (c == '\n' && s_lastCR) { s_lastCR = false; continue; }   // CRLF の LF は無視
-      s_lastCR = (c == '\r');
-      Serial.println();
-      const String line = s_line;
-      s_line = "";
-      execute(line);
-      printPrompt();
-      continue;
-    }
-    s_lastCR = false;
-    if (c == '\b' || c == 0x7F) {                     // BackSpace
-      if (s_line.length()) {
-        s_line.remove(s_line.length() - 1);
-        Serial.print(F("\b \b"));
-      }
-      continue;
-    }
-    if (c < 0x20 || c > 0x7E) continue;               // 制御文字・非 ASCII は捨てる
-    if (s_line.length() >= MAX_LINE) continue;
-    s_line += c;
-    Serial.print(c);                                  // エコー
-  }
+  while (Serial.available()) feed((char)Serial.read(), Src::Usb);
 }
 
 } // namespace Console

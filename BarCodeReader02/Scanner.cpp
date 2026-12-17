@@ -2,6 +2,7 @@
 //  Scanner.cpp  ―  バーコードリーダーの受信（Scanner.h 参照）
 // ============================================================
 #include "Scanner.h"
+#include "ConOut.h"
 #include "Pins.h"
 
 Scanner g_scanner;
@@ -18,7 +19,7 @@ void Scanner::begin() {
 bool Scanner::push(const String &s) {
   if (count_ >= QUEUE_LEN) {
     dropped_++;
-    Serial.println("[scan] 待ち行列があふれたので捨てました: " + s);
+    Con.println("[scan] 待ち行列があふれたので捨てました: " + s);
     return false;
   }
   q_[(head_ + count_) % QUEUE_LEN] = s;
@@ -50,7 +51,7 @@ void Scanner::finishLine() {
   s.trim();
   if (over_) {
     truncated_++;
-    Serial.printf("[scan] %u 文字を超えた分を捨てました\n", (unsigned)MAX_LEN);
+    Con.printf("[scan] %u 文字を超えた分を捨てました\n", (unsigned)MAX_LEN);
     over_ = false;
   }
   if (s.length()) push(s);

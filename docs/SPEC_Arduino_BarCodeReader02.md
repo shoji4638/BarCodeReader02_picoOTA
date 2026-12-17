@@ -168,6 +168,9 @@ ota_enable=1
 ota_url=https://github.com/shoji4638/BarCodeReader02_picoOTA/releases/latest/download/
 setting_code_enable=1      # 0: 設定バーコードを受け付けない（いたずら対策）
 lcd_backlight=100          # LCD の明るさ 10〜100 [%]（SW4 で変えると保存される）
+remote_enable=0            # 1: Wi-Fi 越しの保守コンソール（5.4）
+remote_port=2323
+remote_password=           # 4〜32文字（show などでは伏字）
 config_version=2           # 設定ファイルの版（本体が使う。変えない）
 ```
 
@@ -214,6 +217,7 @@ FS 上のファイルは次の3通りで書き換えられる。どれで変更�
 | `Set_OTA` | 今すぐ OTA 確認 | |
 | `Set_INFO` | 設定内容を画面に表示（パスワードは `****`） | |
 | `Set_REBOOT` | 再起動 | |
+| `Set_REMOTE_OFF` | リモートコンソール（5.4）を止める（`remote_enable=0`）。入れるのはコンソールか config.txt で | |
 
 - 処理後、結果欄に英字で緑3秒（例 `SET PROCESS=42`、`WIFI + Factory-AP-1`）。不正な形式なら赤（`SET ERROR` / `WIFI QR ERROR` / `UNKNOWN SET`）と LED4（赤）3秒。理由はシリアルに出す
 - `WIFI:` の QR は、コード欄・ログではパスワードを `****` にする。T: が WEP のものは受け付けない（arduino-pico が未対応）。H:（ステルス）などの他の項目は読み飛ばす
@@ -261,6 +265,45 @@ FS 上のファイルは次の3通りで書き換えられる。どれで変更�
 4. `/config.txt`・`/wifi.txt` なら読み直して反映（不正値は `WARN:` と内容）
 - 中止: `.abort` の行、Ctrl+C（0x03）、60秒受信なし。上限 16KB・1行 255 バイト。ファイル名は `/` 直下の英数字 `. _ -` のみ
 - 受信中はエコーしない。UTF-8 のコメントもそのまま保存する
+
+### 5.4 リモートコンソール（Wi-Fi の TCP）→ ステップ7 の追加
+
+USB シリアルと**同じコマンド**（5.2）と `put`（5.3）を、Wi-Fi 越しに使う。PC からは `telnet` / `nc` / PuTTY（Raw か Telnet）/ `tools/bcr_fs.py --host` でつなぐ。
+
+| 設定キー | 既定 | 内容 |
+|---|---|---|
+| `remote_enable` | 0 | 1 で使う。**`remote_password` が 4文字以上のときだけ**待ち受ける |
+| `remote_port` | 2323 | 待受けポート |
+| `remote_password` | （空） | 4〜32文字。`show` / `get` / `cat` では `****` |
+
+最初の1回は USB コンソールで入れる: `set remote_password <pw>` → `set remote_enable 1`（すぐ待ち受ける。再起動は不要）。
+
+**接続の流れ**
+
+1. 接続 → 本体 `BarCodeReader02 v1000 … L42` と `password: `
+2. パスワード + Enter → `OK` とプロンプト `> `。違えば `NG`（**3回まちがえると 60秒 受け付けない**。その間の接続は `LOCKED` で切る）
+3. あとは USB と同じ。`exit` / `quit` で切断。30秒パスワードが来ない・10分操作がないときは本体が切る
+
+**作りの考え方**
+
+- 出力は `Con`（ConOut.h, `Print` の派生）にまとめた。書いた内容は USB シリアルと、ログイン中のリモートの両方へ出る。
+  そのためリモートでは**本体のログ（`[scan]` `[send]` `[net]` など）もそのまま流れる**
+- どちらから打ったコマンドかは、もう一方に `[usb] …` / `[remote] > …` で見せる（`wifi add` と `set remote_password` のパスワードは `****`）
+- 入力は入力元ごとに行をためる（USB はエコーする、リモートは相手の端末が表示するのでエコーしない）。telnet のオプション交渉（IAC …）は読み捨てる
+- `put` はそれを始めた入力元の文字だけ受け取る。もう一方の入力は「put 受信中」で断る。リモートが切れたら put は中止
+- 同時に1台だけ。2台目は `BUSY` で切る。USB コンソールはリモート接続中も使える
+- **本体を止めない送信**: 出力はリングバッファ（8KB）にため、`loop()` で `availableForWrite()` の分だけ送る（lwIP の送信バッファ 11.6KB に入る分だけ書くので待たない）。
+  リングがいっぱいのときだけ最大 0.3秒待ち（ウォッチドッグは蹴る）、それでも空かなければ捨てて、あとで `[... n bytes lost ...]` と知らせる。2秒間は待たずに捨てる（受け取らない相手で本体が遅くならないように）
+- Wi-Fi が切れたら接続も待受けも止め、つながったら待受けを始め直す。`remote_*` を変えたらすぐ反映（ポート変更・無効化なら今の接続を切る）
+- 情報ページの IP 行に `R2323`（待受け中）、`R2323*`（接続中）。コンソールの `remote` で状態、`remote kick` で切断
+
+**注意**: telnet と同じく**暗号化されない**（パスワードも平文で流れる）。工場内 LAN だけで使う。現場ですぐ止めるときは `Set_REMOTE_OFF` を読む。
+
+**Modbus TCP / Bluetooth にしなかった理由**
+
+- Modbus TCP は 16bit レジスタの読み書きなので、数値（工程番号・送信件数・状態）の監視には向くが、SSID・パスワード・URL などの文字列、`put`・`cat` には向かない。PLC / SCADA から監視したくなったら、読み出し専用で別に足す（同じ Con の仕組みとは独立）
+- Bluetooth は今 HID キーボード（BLE / Classic）に使っている。arduino-pico の KeyboardBLE は自分で GATT を作るので、そこに Nordic UART Service を足すにはライブラリの作り直しが要る。
+  Classic の SPP（SerialBT）と KeyboardBT も同じ BT スタックを取り合うので同時には使えない。必要になったら、HID の代わりに BLE UART だけにする版を検討する
 
 ---
 
@@ -310,7 +353,9 @@ BarCodeReader02/
 ├── Pins.h                … ピン定義
 ├── AppConfig.{h,cpp}     … /config.txt, /wifi.txt の読み書きと検証
 ├── SettingCode.{h,cpp}   … Set_～ / WIFI: の解析と実行
-├── Console.{h,cpp}       … USB シリアルコンソール
+├── Console.{h,cpp}       … 保守コンソール（USB シリアル / リモートの入力を処理）
+├── ConOut.{h,cpp}        … 出力先 Con（USB シリアル ＋ リモート）
+├── RemoteConsole.{h,cpp} … Wi-Fi（TCP）越しのコンソール（5.4）
 ├── NetManager.{h,cpp}    … 最良 AP の選択・接続・再接続・RSSI
 ├── Sender.{h,cpp}        … TCP 送受信（v2 の取り決め）
 ├── BtKeyboard.{h,cpp}    … BLE/Classic HID、ブラウザ更新キー（F5 / Ctrl+R）の送出
@@ -545,6 +590,7 @@ sequenceDiagram
 | 5 | TCP 送信（v2 の取り決め）＋ 現行サーバーとの接続試験 → **作成済み（ビルド確認済み・実機未確認）** | task_file に登録される |
 | 6 | サーバー改修（スレッド化・応答コード・バインド変数）→ **kadoma_seisan `barcode_v2` で実装済み（DB は偽物で試験済み）** | 本番 DB で、複数台を同時に読んでも詰まらない |
 | 7 | BT キーボード（BLE, 工程の画面を開き直す / F5 / Ctrl+R）→ **作成済み（ビルド確認済み・実機未確認）** | 読込のたびに PC のブラウザが再読込される |
+| 7+ | リモートコンソール（Wi-Fi の TCP, 5.4）→ **作成済み（ビルド確認済み・実機未確認）** | PC から `bcr_fs.py --host <IP> cmd show` |
 | 8 | OTA（Releases） | v1000 → v1001 に自動で更新される |
 | 9 | ウォッチドッグ・連続運転試験 | 24時間の連続運転 |
 

@@ -26,6 +26,7 @@ enum class CfgKey : uint8_t {
   LcdBacklight,
   BtKbdLayout,
   WebBaseUrl,
+  RemoteEnable, RemotePort, RemotePassword,
   ConfigVersion,
   Count
 };
@@ -39,6 +40,7 @@ enum CfgGroup : uint8_t {
   CG_OTA    = 1 << 3,
   CG_WIFI   = 1 << 4,   // Wi-Fi の AP 一覧
   CG_MISC   = 1 << 5,
+  CG_REMOTE = 1 << 6,   // リモートコンソール
 };
 
 struct WifiEntry {
@@ -85,6 +87,9 @@ public:
   bool     btKeyCtrlR() const         { return get(CfgKey::BtRefreshKey) == "ctrl_r"; }
   bool     btKeyUrl() const           { return get(CfgKey::BtRefreshKey) == "url"; }
   bool     btKbdJis() const           { return get(CfgKey::BtKbdLayout) == "jis"; }
+  bool     remoteEnable() const       { return get(CfgKey::RemoteEnable) == "1"; }
+  uint16_t remotePort() const         { return (uint16_t)get(CfgKey::RemotePort).toInt(); }
+  const String &remotePassword() const { return get(CfgKey::RemotePassword); }
   // 画面の URL の頭（空なら http://<server_host>/）
   String   webBaseUrl() const {
     const String &u = get(CfgKey::WebBaseUrl);
@@ -107,6 +112,10 @@ public:
 
   // ---- 表示用 ----
   static String mask(const String &pass);
+  // 表示してはいけないキー（remote_password）。show / get / cat では伏字にする
+  static bool   isSecretKey(const String &name);
+  static bool   isSecret(CfgKey k) { return k == CfgKey::RemotePassword; }
+  String        shown(CfgKey k) const { return isSecret(k) ? mask(get(k)) : get(k); }
   // .tmp に書いてから rename で置き換える（書込み中の電源断でも元のファイルが残る）
   static bool writeAtomic(const char *path, const String &text);   // "****"（空なら "(none)"）
 

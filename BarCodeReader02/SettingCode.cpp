@@ -114,6 +114,8 @@ Result handle(const String &code) {
   if (c == "OTA")    return okr("OTA CHECK", "OTA 確認", 0, Action::OtaCheck);
   if (c == "INFO")   return okr("INFO", "情報ページを表示", 0, Action::ShowInfo);
   if (c == "REBOOT") return okr("REBOOT", "再起動", 0, Action::Reboot);
+  // ---- リモートコンソールを止める（現場ですぐ止めたいとき用。入れるのはコンソールか config.txt で）----
+  if (c == "REMOTE_OFF") return setKey(CfgKey::RemoteEnable, "0", "REMOTE OFF");
 
   return ng("UNKNOWN SET", "知らない設定コード: " + code);
 }

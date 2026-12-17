@@ -2,6 +2,7 @@
 //  AppConfig.cpp  ―  設定ファイルの読み書き（AppConfig.h 参照）
 // ============================================================
 #include "AppConfig.h"
+#include "ConOut.h"
 #include <LittleFS.h>
 
 AppConfig g_cfg;
@@ -40,6 +41,9 @@ const KeyDef KEYS[(uint8_t)CfgKey::Count] = {
   {"lcd_backlight",       "100",         VType::Int,  10, 100,  nullptr,          CG_UI,     "LCD の明るさ [%] (10〜100)"},
   {"bt_kbd_layout",       "jis",         VType::Enum, 0, 0,     "jis|us",         CG_BT,     "PC のキーボード設定 jis（日本語 106/109）| us（英語 101/104）。URL の記号を打ち分ける"},
   {"web_base_url",        "",            VType::Str,  0, 100,   nullptr,          CG_BT,     "画面の URL の頭（空なら http://<server_host>/。例 http://10.16.200.15/）"},
+  {"remote_enable",       "0",           VType::Bool, 0, 1,     nullptr,          CG_REMOTE, "1: Wi-Fi 越しの保守コンソール（TCP）を使う。remote_password が 4文字以上のときだけ"},
+  {"remote_port",         "2323",        VType::Int,  1, 65535, nullptr,          CG_REMOTE, "リモートコンソールのポート（telnet / nc / bcr_fs.py --host でつなぐ）"},
+  {"remote_password",     "",            VType::Str,  0, 32,    nullptr,          CG_REMOTE, "リモートコンソールのパスワード（4〜32文字。show などでは伏字）"},
   {"config_version",      "2",           VType::Int,  1, 99,    nullptr,          CG_MISC,   "設定ファイルの版（本体が使う。変えない）"},
 };
 
@@ -76,7 +80,7 @@ AppConfig::FsResult AppConfig::mountFs() {
   LittleFSConfig c(false);            // 自動フォーマットはしない（フォーマットしたことを画面に出したいので自分で行う）
   LittleFS.setConfig(c);
   if (LittleFS.begin()) { fsOk_ = true; return FsResult::Ok; }
-  Serial.println(F("[cfg] LittleFS mount failed -> format"));
+  Con.println(F("[cfg] LittleFS mount failed -> format"));
   if (LittleFS.format() && LittleFS.begin()) { fsOk_ = true; return FsResult::Formatted; }
   fsOk_ = false;
   return FsResult::Failed;
@@ -166,7 +170,7 @@ void AppConfig::resetDefaults() {
 }
 
 void AppConfig::warn(const String &msg) {
-  Serial.println("[cfg] WARN " + msg);
+  Con.println("[cfg] WARN " + msg);
   if (warnings_.length()) warnings_ += '\n';
   warnings_ += msg;
 }
@@ -191,7 +195,7 @@ AppConfig::LoadResult AppConfig::load() {
 bool AppConfig::loadConfig(bool *created) {
   File f = LittleFS.open(CONFIG_PATH, "r");
   if (!f) {
-    Serial.println(F("[cfg] /config.txt not found -> create with defaults"));
+    Con.println(F("[cfg] /config.txt not found -> create with defaults"));
     *created = true;
     return save();
   }
@@ -227,18 +231,18 @@ bool AppConfig::loadConfig(bool *created) {
     seen[(uint8_t)CfgKey::ConfigVersion] = false;   // 下の「足りないキー」と同じく保存させる
     if (vals_[(uint8_t)CfgKey::BtRefreshKey] == "f5") {
       vals_[(uint8_t)CfgKey::BtRefreshKey] = "url";
-      Serial.println(F("[cfg] 移行: bt_refresh_key f5 -> url（工程の画面を開き直す）"));
+      Con.println(F("[cfg] 移行: bt_refresh_key f5 -> url（工程の画面を開き直す）"));
     }
     if (vals_[(uint8_t)CfgKey::ServerHost] == "10.16.1.41") {
       vals_[(uint8_t)CfgKey::ServerHost] = KEYS[(uint8_t)CfgKey::ServerHost].def;
-      Serial.printf("[cfg] 移行: server_host 10.16.1.41 -> %s\n", KEYS[(uint8_t)CfgKey::ServerHost].def);
+      Con.printf("[cfg] 移行: server_host 10.16.1.41 -> %s\n", KEYS[(uint8_t)CfgKey::ServerHost].def);
     }
   }
   // 版が上がってキーが増えたとき：足りないキーは既定値のまま。ファイルにも書き足しておく（移行した値も保存される）
   bool missing = false;
   for (uint8_t i = 0; i < (uint8_t)CfgKey::Count; i++) if (!seen[i]) missing = true;
   if (missing) {
-    Serial.println(F("[cfg] add missing keys to /config.txt"));
+    Con.println(F("[cfg] add missing keys to /config.txt"));
     save();
   }
   return true;
@@ -291,7 +295,7 @@ bool AppConfig::save() {
     t += "\n";
   }
   const bool ok = writeAtomic(CONFIG_PATH, t);
-  Serial.printf("[cfg] save %s %s\n", CONFIG_PATH, ok ? "OK" : "FAILED");
+  Con.printf("[cfg] save %s %s\n", CONFIG_PATH, ok ? "OK" : "FAILED");
   return ok;
 }
 
@@ -300,7 +304,7 @@ bool AppConfig::saveWifi() {
   String t = "# SSID,PASSWORD（最初の , で分ける。1行に1件、最大8件）\n";
   for (uint8_t i = 0; i < wifiN_; i++) t += wifi_[i].ssid + "," + wifi_[i].pass + "\n";
   const bool ok = writeAtomic(WIFI_PATH, t);
-  Serial.printf("[cfg] save %s %s (%u AP)\n", WIFI_PATH, ok ? "OK" : "FAILED", wifiN_);
+  Con.printf("[cfg] save %s %s (%u AP)\n", WIFI_PATH, ok ? "OK" : "FAILED", wifiN_);
   return ok;
 }
 
@@ -330,4 +334,9 @@ bool AppConfig::wifiRemove(uint8_t index) {
 
 String AppConfig::mask(const String &pass) {
   return pass.length() ? String("****") : String("(none)");
+}
+
+bool AppConfig::isSecretKey(const String &name) {
+  const int8_t k = findKey(name);
+  return k >= 0 && isSecret((CfgKey)k);
 }

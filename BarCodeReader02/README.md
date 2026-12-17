@@ -29,6 +29,34 @@ Raspberry Pi Pico 2 W ＋ シリアルバーコードリーダー ＋ ILI9341 LC
 
 > MicroPython 版の `config.txt` / `ssid_list.txt` は引き継がれない（4.2 のコンソールで入れ直す）。
 
+## 3.1 リモートコンソール（Wi-Fi 越しの保守）の確認方法
+
+USB のコンソールと同じコマンドを、PC から Wi-Fi 越しに使う（仕様書 5.4）。**暗号化されないので工場内 LAN だけで使う。**
+
+1. USB コンソールで有効にする（最初の1回だけ。再起動は不要）
+   ```
+   set remote_password <4〜32文字>
+   set remote_enable 1
+   remote                    … LISTEN と 10.16.x.x:2323 が出れば待受け中
+   ```
+   情報ページ（SW2）の IP 行にも `R2323` が出る（接続中は `R2323*`）
+2. PC からつなぐ（どれか）
+   ```bash
+   python tools/bcr_fs.py --host 10.16.x.x cmd show            # パスワードを聞かれる
+   python tools/bcr_fs.py --host 10.16.x.x put BarCodeReader02/data/config.txt
+   ```
+   ```bash
+   nc 10.16.x.x 2323
+   ```
+   Windows なら PuTTY（接続の種類「Telnet」か「Raw」、ポート 2323）でもよい。
+   `password:` にパスワード → `OK` と `> ` が出たら、`help` `show` `set ...` `wifi status` などが使える。`exit` で切断
+3. 確かめてほしいこと
+   - リモートで `set process_code 45` → 画面がすぐ L45 になる。USB 側に `[remote] > set process_code 45` と出る
+   - USB 側で打ったコマンドはリモートに `[usb] ...` と出る。バーコードを読むと `[scan]` `[send]` のログがリモートにも流れる
+   - パスワードを3回まちがえる → 60秒 `LOCKED`。2台目からつなぐ → `BUSY`
+   - `Set_REMOTE_OFF` を読む → 接続が切れて待受けも止まる
+   - `show` / `cat /config.txt` で `remote_password` が `****` になっている
+
 ## 3.2 開発ステップ7（Bluetooth キーボード）の確認方法
 
 1. 起動画面の `BT` 行に名前（例 `BCR_A1B2C3_42`）が出る。基板の LED（Pico 本体）が 1秒ごとに点滅＝接続待ち
@@ -188,6 +216,7 @@ python bcr_fs.py put ../BarCodeReader02/data/wifi.txt
 python bcr_fs.py putdir ../BarCodeReader02/data # config.txt と wifi.txt をまとめて
 python bcr_fs.py cmd show                       # 反映されたか確認
 python bcr_fs.py -p COM5 put config.txt         # Pico が複数つながっているときはポートを指定
+python bcr_fs.py --host 10.16.x.x put config.txt # Wi-Fi 越し（3.1 のリモートコンソールを有効にしてから）
 ```
 
 本体は受け取ったファイルを `.tmp` に書いてから置き換え、設定ファイルならすぐ読み直す。
@@ -240,9 +269,11 @@ python bcr_fs.py -p COM5 put config.txt         # Pico が複数つながって�
 | `SettingCode.{h,cpp}`, `WifiQr.h` | 設定コード（Set_～ / WIFI: QR）の解析と実行 |
 | `Sender.{h,cpp}` | サーバーへの送信（接続・送信・返信待ちを止めずに行う） |
 | `BtKeyboard.{h,cpp}`, `KeyLayout.h` | Bluetooth キーボード（ブラウザの画面を開き直す）・JIS/US の打ち分け |
-| `Console.{h,cpp}` | USB シリアルのコンソール（1行ずつのコマンド・`put` でファイル受信） |
+| `Console.{h,cpp}` | 保守コンソール（1行ずつのコマンド・`put` でファイル受信。USB とリモートの両方から） |
+| `ConOut.{h,cpp}` | 出力先 `Con`（USB シリアル ＋ ログイン中のリモートへ同じ内容を出す） |
+| `RemoteConsole.{h,cpp}` | Wi-Fi（TCP, 既定 2323）越しのコンソール。パスワード・1台だけ・止めない送信 |
 | `fs_sample/` | `/config.txt`・`/wifi.txt` のサンプル（`data/` にコピーして使う） |
-| `../tools/bcr_fs.py` | PC から FS へファイルを送るツール（USB シリアル） |
+| `../tools/bcr_fs.py` | PC から FS へファイルを送る・コマンドを打つツール（USB シリアル / `--host` で Wi-Fi） |
 | `../tools/test_server.py` | 試験用サーバー（本番と同じ返信、異常系も再現） |
 | `../tools/make_setting_codes.py` | 設定バーコード / Wi-Fi QR の印刷用シート（PDF）を作る |
 | `Version.h` | 版数（FW_VERSION = 1000〜） |

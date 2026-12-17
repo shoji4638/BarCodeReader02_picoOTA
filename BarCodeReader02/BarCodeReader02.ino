@@ -46,6 +46,8 @@
 #include "SettingCode.h"
 #include "Sender.h"
 #include "BtKeyboard.h"
+#include "ConOut.h"
+#include "RemoteConsole.h"
 #include <WiFi.h>
 
 // ---- 状態遷移（仕様書 7.2）。ステップ2では Boot → LoadConfig → Ready を使う ----
@@ -88,11 +90,11 @@ static uint32_t g_readyAt = 0;                // （millis() の桁あふれ 49.
 static uint32_t g_pageAt = 0;
 
 static void printBanner() {
-  Serial.println();
-  Serial.println(F("========================================"));
-  Serial.printf("%s  Arduino v%d %s\n", FW_NAME, FW_VERSION, FW_STAGE);
-  Serial.printf("build: %s %s  board: %s\n", __DATE__, __TIME__, BOARD_REV == 100 ? "V1.00" : "PROTO");
-  Serial.println(F("========================================"));
+  Con.println();
+  Con.println(F("========================================"));
+  Con.printf("%s  Arduino v%d %s\n", FW_NAME, FW_VERSION, FW_STAGE);
+  Con.printf("build: %s %s  board: %s\n", __DATE__, __TIME__, BOARD_REV == 100 ? "V1.00" : "PROTO");
+  Con.println(F("========================================"));
 }
 
 // ---- 運用画面を「今の本当の状態」で描く ----------------------------
@@ -155,13 +157,14 @@ static void refreshMain() {
 // 設定が変わったときの反映（mask は CfgGroup のビット。Console からも呼ばれる）
 static void applyConfig(uint8_t mask) {
   if (mask & CG_UI) Ui::setBacklight(g_cfg.lcdBacklight());
+  if (mask & CG_REMOTE) RemoteConsole::applyConfig();
   if (g_demo) { if (mask & CG_WIFI) g_net.onListChanged(); return; }   // デモ中は画面を書き換えない（demo off で戻る）
   if (mask & CG_WIFI) g_net.onListChanged();   // AP 一覧が変わった
   // BT の名前（工程から作る）・有効/無効・方式は起動時に決まる
   if (g_bt.started() && !g_cfg.btName().length() && (mask & CG_UI) && BtKeyboard::autoName() != g_bt.name())
-    Serial.println("[bt] BT の名前は再起動後に " + BtKeyboard::autoName() + " になります");
+    Con.println("[bt] BT の名前は再起動後に " + BtKeyboard::autoName() + " になります");
   if ((mask & CG_BT) && (g_cfg.btEnable() != g_bt.started() || (g_bt.started() && g_cfg.btName().length() && g_cfg.btName() != g_bt.name())))
-    Serial.println(F("[bt] BT の有効/無効・名前・方式の変更は再起動後に反映されます"));
+    Con.println(F("[bt] BT の有効/無効・名前・方式の変更は再起動後に反映されます"));
   if (mask & (CG_UI | CG_SERVER | CG_WIFI)) refreshMain();
 }
 
@@ -181,7 +184,8 @@ static void showInfoPage() {
     l[n++] = " " + g_net.ssid() + " " + g_net.rssi() + "dBm ch" + g_net.channel();
   else
     l[n++] = " " + (g_net.lastError().length() ? g_net.lastError() : String("-"));
-  l[n++] = "IP   " + (g_net.connected() ? WiFi.localIP().toString() : String("-"));
+  l[n++] = "IP   " + (g_net.connected() ? WiFi.localIP().toString() : String("-"))
+           + (RemoteConsole::listening() ? " R" + String(RemoteConsole::port()) + (RemoteConsole::peer().length() ? "*" : "") : String(""));
   l[n++] = !g_bt.started() ? String("BT   off")
            : "BT   " + g_bt.name() + (g_bt.state() == BtState::Connected ? " CONN" : " WAIT");
   l[n++] = String("OTA ") + (g_cfg.otaEnable() ? "on" : "off") + " Set " + (g_cfg.settingCodeEnable() ? "on" : "off")
@@ -247,7 +251,7 @@ static void demoShow(uint8_t step) {
   }
   Ui::setStatus(st);
   Ui::setInfo(infoLine1(), "DEMO step " + String(step));
-  Serial.printf("demo step %u\n", step);
+  Con.printf("demo step %u\n", step);
 }
 
 static void demoStop() {
@@ -264,7 +268,7 @@ static void demoStop() {
 static bool appCommand(const String &cmd, const String &args) {
   if (cmd == "info") {
     showInfoPage();
-    Serial.println(F("情報ページを表示（SW2 か info でもう一度 → 戻る）"));
+    Con.println(F("情報ページを表示（SW2 か info でもう一度 → 戻る）"));
     return true;
   }
   if (cmd == "back") { refreshMain(); return true; }
@@ -282,9 +286,9 @@ static bool appCommand(const String &cmd, const String &args) {
       demoShow(g_demoStep);
       g_demoAt = millis();
     } else {
-      Serial.println(F("使い方: demo on|off|next"));
+      Con.println(F("使い方: demo on|off|next"));
     }
-    Serial.printf("demo %s\n", g_demo ? "on" : "off");
+    Con.printf("demo %s\n", g_demo ? "on" : "off");
     return true;
   }
   if (cmd == "led") { rp2040.wdt_reset(); g_leds.selfTest(); return true; }
@@ -296,38 +300,38 @@ static bool appCommand(const String &cmd, const String &args) {
   }
   if (cmd == "bl") {
     const long v = args.toInt();
-    if (v < 10 || v > 100) { Serial.println(F("使い方: bl <10-100>（保存は set lcd_backlight）")); return true; }
+    if (v < 10 || v > 100) { Con.println(F("使い方: bl <10-100>（保存は set lcd_backlight）")); return true; }
     Ui::setBacklight((uint8_t)v);
-    Serial.printf("backlight %ld%%（一時的）\n", v);
+    Con.printf("backlight %ld%%（一時的）\n", v);
     return true;
   }
   if (cmd == "reboot") { rebootNow("console"); return true; }
   if (cmd == "bt") {
-    if (args == "test") { btTest(); Serial.println(g_bt.lastResult()); return true; }
+    if (args == "test") { btTest(); Con.println(g_bt.lastResult()); return true; }
     if (args == "unpair yes") { g_bt.unpairAll(); rebootNow("bt unpair"); return true; }
-    if (args == "unpair") { Serial.println(F("ペアリング情報を消して再起動するときは: bt unpair yes")); return true; }
-    Serial.printf("state   : %s\n", !g_bt.started() ? "OFF (bt_enable=0)" : g_bt.state() == BtState::Connected ? "CONNECTED" : "WAITING (ペアリング待ち)");
-    Serial.printf("name    : %s（今の設定なら %s）\n", g_bt.started() ? g_bt.name().c_str() : "-",
+    if (args == "unpair") { Con.println(F("ペアリング情報を消して再起動するときは: bt unpair yes")); return true; }
+    Con.printf("state   : %s\n", !g_bt.started() ? "OFF (bt_enable=0)" : g_bt.state() == BtState::Connected ? "CONNECTED" : "WAITING (ペアリング待ち)");
+    Con.printf("name    : %s（今の設定なら %s）\n", g_bt.started() ? g_bt.name().c_str() : "-",
                   (g_cfg.btName().length() ? g_cfg.btName() : BtKeyboard::autoName()).c_str());
-    Serial.printf("address : %s\n", g_bt.address().c_str());
-    Serial.printf("type    : %s  key=%s  layout=%s  on=%s  delay=%lums\n", g_cfg.btClassic() ? "classic" : "ble",
+    Con.printf("address : %s\n", g_bt.address().c_str());
+    Con.printf("type    : %s  key=%s  layout=%s  on=%s  delay=%lums\n", g_cfg.btClassic() ? "classic" : "ble",
                   g_cfg.get(CfgKey::BtRefreshKey).c_str(), g_cfg.get(CfgKey::BtKbdLayout).c_str(),
                   g_cfg.get(CfgKey::BtRefreshOn).c_str(), (unsigned long)g_cfg.btRefreshDelayMs());
     const String url = BtKeyboard::refreshUrl();
-    Serial.printf("page    : %s\n", url.length() ? url.c_str() : "（この工程は画面なし → F5）");
-    if (g_bt.lastResult().length()) Serial.printf("last    : %s\n", g_bt.lastResult().c_str());
-    Serial.println(F("bt test … 1回送る / bt unpair yes … ペアリング消去して再起動"));
+    Con.printf("page    : %s\n", url.length() ? url.c_str() : "（この工程は画面なし → F5）");
+    if (g_bt.lastResult().length()) Con.printf("last    : %s\n", g_bt.lastResult().c_str());
+    Con.println(F("bt test … 1回送る / bt unpair yes … ペアリング消去して再起動"));
     return true;
   }
   return false;
 }
 
 static void rebootNow(const char *why) {
-  Serial.printf("reboot (%s)\n", why);
+  Con.printf("reboot (%s)\n", why);
   Ui::mainScreen();
   Ui::setResult(ResultKind::Info, "REBOOT...");
   g_leds.allOff();
-  Serial.flush();
+  Con.flush();
   delay(300);
   rp2040.reboot();
 }
@@ -335,7 +339,7 @@ static void rebootNow(const char *why) {
 // ---- 1件の読取処理（仕様書 7.3。ステップ4はサーバー送信なし） ----------
 static void processScan(const String &code) {
   const String shown = SettingCode::maskForDisplay(code);   // WIFI: のパスワードは出さない
-  Serial.printf("[scan] %s (%u 文字)\n", shown.c_str(), (unsigned)code.length());
+  Con.printf("[scan] %s (%u 文字)\n", shown.c_str(), (unsigned)code.length());
   if (g_demo) demoStop();
   if (Ui::pageActive()) Ui::mainScreen();
   g_state = AppState::Process;
@@ -345,7 +349,7 @@ static void processScan(const String &code) {
   const SettingCode::Result r = SettingCode::handle(code);
   if (r.handled) {
     // ---- 設定コード：サーバーへは送らない ----
-    Serial.printf("[set] %s %s\n", r.ok ? "OK" : "NG", r.detail.c_str());
+    Con.printf("[set] %s %s\n", r.ok ? "OK" : "NG", r.detail.c_str());
     if (!r.ok) g_leds.pulse(LedId::Error, 3000);
     if (r.mask) applyConfig(r.mask);
     String msg = r.message;
@@ -419,10 +423,10 @@ static void btTest() {
     // F5 / Ctrl+R で更新しただけ。画面を開き直さなかった理由をシリアルに出す
     Ui::setResult(ResultKind::Warn, br);
     if (!g_cfg.btKeyUrl())
-      Serial.printf("[bt] bt_refresh_key=%s のため更新だけ。画面を開くには Set_BT_KEY_URL か set bt_refresh_key url\n",
+      Con.printf("[bt] bt_refresh_key=%s のため更新だけ。画面を開くには Set_BT_KEY_URL か set bt_refresh_key url\n",
                     g_cfg.get(CfgKey::BtRefreshKey).c_str());
     else
-      Serial.printf("[bt] 工程 %s には開く画面が無い（4x / 5x のみ）ため F5\n", g_cfg.processCode().c_str());
+      Con.printf("[bt] 工程 %s には開く画面が無い（4x / 5x のみ）ため F5\n", g_cfg.processCode().c_str());
   }
   g_readyAt = millis();
   g_readyPending = true;
@@ -449,7 +453,7 @@ static void stepBacklight() {
   g_cfg.set(CfgKey::LcdBacklight, String(next), &mask);
   const bool saved = g_cfg.save();
   Ui::setBacklight(next);
-  Serial.printf("backlight %u%% %s\n", next, saved ? "(saved)" : "(NOT saved)");
+  Con.printf("backlight %u%% %s\n", next, saved ? "(saved)" : "(NOT saved)");
   if (!Ui::pageActive()) Ui::setInfo("LCD " + String(next) + "%" + (saved ? "" : " (not saved)"), infoLine2());
   g_pageAt = millis();
 }
@@ -459,7 +463,7 @@ static void handleButtons() {
   for (uint8_t i = 0; i < (uint8_t)BtnId::Count; i++) {
     const BtnId id = (BtnId)i;
     if (g_btns.wasPressed(id)) {
-      Serial.printf("%s pressed\n", Buttons::name(id));
+      Con.printf("%s pressed\n", Buttons::name(id));
       switch (id) {
         case BtnId::Btn1:   // SW2：情報ページ ⇔ 運用画面
           if (Ui::pageActive()) refreshMain(); else showInfoPage();
@@ -479,7 +483,7 @@ static void handleButtons() {
       }
     }
     if (g_btns.wasLongPressed(id)) {
-      Serial.printf("%s long press\n", Buttons::name(id));
+      Con.printf("%s long press\n", Buttons::name(id));
       if (id == BtnId::Btn4) rebootNow("SW5 long press");
     }
   }
@@ -493,13 +497,13 @@ void setup() {
 
   // ---- LED ----
   g_leds.begin();
-  Serial.println(F("LED self test"));
+  Con.println(F("LED self test"));
   g_leds.selfTest();
 
   g_btns.begin();
 
   // ---- LCD ----
-  Serial.println(F("LCD init"));
+  Con.println(F("LCD init"));
   Ui::begin();
   Ui::colorTest();
   Ui::bootScreen();
@@ -578,8 +582,9 @@ void setup() {
   g_state = AppState::Ready;
 
   Console::begin(appCommand, applyConfig);
-  Serial.println(F("ready.  help でコマンド一覧"));
-  if (g_cfg.wifiCount() == 0) Serial.println(F("※ Wi-Fi が未登録です:  wifi add <ssid> <pass>"));
+  RemoteConsole::begin();
+  Con.println(F("ready.  help でコマンド一覧"));
+  if (g_cfg.wifiCount() == 0) Con.println(F("※ Wi-Fi が未登録です:  wifi add <ssid> <pass>"));
   Console::printPrompt();
 }
 
@@ -591,6 +596,7 @@ void loop() {
 
   // ---- Wi-Fi ----
   g_net.update();
+  RemoteConsole::update();
   updateWifiLed();
   {
     // 状態・RSSI が変わったとき、再接続待ちの残り秒数が変わったときに表示を更新

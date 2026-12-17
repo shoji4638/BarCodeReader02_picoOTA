@@ -2,6 +2,7 @@
 //  NetManager.cpp  ―  Wi-Fi の接続管理（NetManager.h 参照）
 // ============================================================
 #include "NetManager.h"
+#include "ConOut.h"
 #include "AppConfig.h"
 #include <WiFi.h>
 
@@ -32,7 +33,7 @@ const char *NetManager::stateName(NetState s) {
 }
 
 void NetManager::setState(NetState s) {
-  if (s != state_) Serial.printf("[net] %s -> %s\n", stateName(state_), stateName(s));
+  if (s != state_) Con.printf("[net] %s -> %s\n", stateName(state_), stateName(s));
   state_ = s;
   stateAt_ = millis();
   changed_ = true;
@@ -73,9 +74,9 @@ void NetManager::reconnectNow() {
 void NetManager::onListChanged() {
   if (state_ == NetState::Connected) {
     for (uint8_t k = 0; k < g_cfg.wifiCount(); k++) {
-      if (g_cfg.wifi(k).ssid == ssid_) { Serial.println(F("[net] AP 一覧が変わったが、接続中の AP はそのまま")); return; }
+      if (g_cfg.wifi(k).ssid == ssid_) { Con.println(F("[net] AP 一覧が変わったが、接続中の AP はそのまま")); return; }
     }
-    Serial.println(F("[net] 接続中の AP が一覧から消えたので、やり直します"));
+    Con.println(F("[net] 接続中の AP が一覧から消えたので、やり直します"));
   }
   if (state_ == NetState::Joining || state_ == NetState::WaitIp || state_ == NetState::Scanning) return;  // 進行中はそのまま
   restart();
@@ -87,8 +88,8 @@ void NetManager::requestScanPrint() {
   if (state_ == NetState::Joining || state_ == NetState::WaitIp) return;   // 次のスキャンで出す
   // つないでいる間・待ち時間中・未設定：表示だけのスキャンを走らせる
   // （接続中のスキャンは 2〜3秒ほど通信が遅くなるだけで、切れはしない）
-  if (WiFi.scanNetworks(true) != -1) { Serial.println(F("[net] scan start failed")); scanPrint_ = false; return; }
-  Serial.println(F("[net] scanning..."));
+  if (WiFi.scanNetworks(true) != -1) { Con.println(F("[net] scan start failed")); scanPrint_ = false; return; }
+  Con.println(F("[net] scanning..."));
   if (state_ != NetState::Connected) setState(NetState::Scanning);
   else stateAt_ = millis();       // 接続中はそのまま（update で結果を拾う）
 }
@@ -115,13 +116,13 @@ void NetManager::startScan() {
 }
 
 void NetManager::printScan(int n) const {
-  Serial.printf("---- scan: %d 件（* = 登録済み） ----\n", n);
+  Con.printf("---- scan: %d 件（* = 登録済み） ----\n", n);
   for (int i = 0; i < n; i++) {
     uint8_t b[6];
     WiFi.BSSID(i, b);
     bool reg = false;
     for (uint8_t k = 0; k < g_cfg.wifiCount(); k++) if (g_cfg.wifi(k).ssid == WiFi.SSID(i)) reg = true;
-    Serial.printf(" %c %4ld dBm  ch%-3u %s  %s\n", reg ? '*' : ' ', (long)WiFi.RSSI(i), WiFi.channel(i),
+    Con.printf(" %c %4ld dBm  ch%-3u %s  %s\n", reg ? '*' : ' ', (long)WiFi.RSSI(i), WiFi.channel(i),
                   macStr(b).c_str(), WiFi.SSID(i));
   }
 }
@@ -159,7 +160,7 @@ void NetManager::handleScanDone(int n) {
   }
   uint8_t seen = 0;
   for (uint8_t i = 0; i < candN_; i++) if (cand_[i].seen) seen++;
-  Serial.printf("[net] scan %d AP, 登録済みが見つかった数 %u / %u\n", n, seen, candN_);
+  Con.printf("[net] scan %d AP, 登録済みが見つかった数 %u / %u\n", n, seen, candN_);
   // 見つからなかった SSID は、ステルス AP かもしれないので、見つかった候補が1つも無いときだけ試す
   if (seen) candN_ = seen;
   candPos_ = 0;
@@ -178,8 +179,8 @@ void NetManager::tryNextCandidate() {
   rssi_ = c.seen ? c.rssi : 0;
   channel_ = c.channel;
   setState(NetState::Joining);
-  if (c.seen) Serial.printf("[net] join %s (%d dBm, ch%u, %s)\n", e.ssid.c_str(), c.rssi, c.channel, macStr(c.bssid).c_str());
-  else        Serial.printf("[net] join %s (スキャンで見えず。ステルス AP として試す)\n", e.ssid.c_str());
+  if (c.seen) Con.printf("[net] join %s (%d dBm, ch%u, %s)\n", e.ssid.c_str(), c.rssi, c.channel, macStr(c.bssid).c_str());
+  else        Con.printf("[net] join %s (スキャンで見えず。ステルス AP として試す)\n", e.ssid.c_str());
   rp2040.wdt_reset();             // join は最大 JOIN_TIMEOUT_MS 止まる
   // 暗号化なしの AP はパスワード nullptr で（空文字だと WPA2 で参加しようとして失敗する）
   const char *pass = e.pass.length() ? e.pass.c_str() : nullptr;
@@ -190,7 +191,7 @@ void NetManager::tryNextCandidate() {
 
 void NetManager::fail(const String &why) {
   lastError_ = (ssid_.length() ? ssid_ + ": " : String("")) + why;
-  Serial.println("[net] NG " + lastError_);
+  Con.println("[net] NG " + lastError_);
   candPos_++;
   if (candPos_ < candN_) tryNextCandidate();
   else scheduleBackoff();
@@ -200,7 +201,7 @@ void NetManager::scheduleBackoff() {
   backoffMs_ = BACKOFF_MS[backoffStep_ < BACKOFF_N ? backoffStep_ : BACKOFF_N - 1];
   if (backoffStep_ < BACKOFF_N - 1) backoffStep_++;
   rssi_ = 0;
-  Serial.printf("[net] %lu 秒後にやり直します\n", (unsigned long)(backoffMs_ / 1000));
+  Con.printf("[net] %lu 秒後にやり直します\n", (unsigned long)(backoffMs_ / 1000));
   setState(NetState::Backoff);
 }
 
@@ -213,7 +214,7 @@ void NetManager::onConnected() {
   rssi_ = WiFi.RSSI();
   channel_ = (uint8_t)WiFi.channel();
   checkAt_ = rssiAt_ = millis();
-  Serial.printf("[net] OK %s  IP %s  GW %s  %d dBm  ch%u\n", ssid_.c_str(), WiFi.localIP().toString().c_str(),
+  Con.printf("[net] OK %s  IP %s  GW %s  %d dBm  ch%u\n", ssid_.c_str(), WiFi.localIP().toString().c_str(),
                 WiFi.gatewayIP().toString().c_str(), rssi_, channel_);
   setState(NetState::Connected);
 }
@@ -259,7 +260,7 @@ void NetManager::update() {
         checkAt_ = now;
         if (WiFi.status() != WL_CONNECTED) {
           lastError_ = ssid_ + ": connection lost";
-          Serial.println("[net] 切断 " + ssid_);
+          Con.println("[net] 切断 " + ssid_);
           downSince_ = now;
           rssi_ = 0;
           WiFi.disconnect();
@@ -281,24 +282,24 @@ void NetManager::update() {
 }
 
 void NetManager::printStatus() const {
-  Serial.printf("state     : %s\n", stateName(state_));
-  Serial.printf("ssid      : %s\n", ssid_.length() ? ssid_.c_str() : "-");
+  Con.printf("state     : %s\n", stateName(state_));
+  Con.printf("ssid      : %s\n", ssid_.length() ? ssid_.c_str() : "-");
   if (state_ == NetState::Connected) {
     uint8_t b[6];
     WiFi.BSSID(b);
-    Serial.printf("bssid     : %s  ch%u\n", macStr(b).c_str(), channel_);
-    Serial.printf("rssi      : %d dBm\n", rssi_);
-    Serial.printf("ip        : %s / %s\n", WiFi.localIP().toString().c_str(), WiFi.subnetMask().toString().c_str());
-    Serial.printf("gateway   : %s  dns %s\n", WiFi.gatewayIP().toString().c_str(), WiFi.dnsIP().toString().c_str());
+    Con.printf("bssid     : %s  ch%u\n", macStr(b).c_str(), channel_);
+    Con.printf("rssi      : %d dBm\n", rssi_);
+    Con.printf("ip        : %s / %s\n", WiFi.localIP().toString().c_str(), WiFi.subnetMask().toString().c_str());
+    Con.printf("gateway   : %s  dns %s\n", WiFi.gatewayIP().toString().c_str(), WiFi.dnsIP().toString().c_str());
   }
-  if (state_ == NetState::Backoff) Serial.printf("retry in  : %lu s\n", (unsigned long)(backoffLeftMs() / 1000));
+  if (state_ == NetState::Backoff) Con.printf("retry in  : %lu s\n", (unsigned long)(backoffLeftMs() / 1000));
   uint8_t mac[6];
   WiFi.macAddress(mac);
-  Serial.printf("mac       : %s\n", macStr(mac).c_str());
-  Serial.printf("reconnects: %u\n", reconnects_);
-  if (lastError_.length()) Serial.printf("last error: %s\n", lastError_.c_str());
+  Con.printf("mac       : %s\n", macStr(mac).c_str());
+  Con.printf("reconnects: %u\n", reconnects_);
+  if (lastError_.length()) Con.printf("last error: %s\n", lastError_.c_str());
   if (downSince_ && state_ != NetState::Connected && state_ != NetState::NoConfig) {
     const uint32_t down = (millis() - downSince_) / 1000;
-    Serial.printf("down      : %lu s（%lu 秒で再起動）\n", (unsigned long)down, (unsigned long)(REBOOT_AFTER_MS / 1000));
+    Con.printf("down      : %lu s（%lu 秒で再起動）\n", (unsigned long)down, (unsigned long)(REBOOT_AFTER_MS / 1000));
   }
 }

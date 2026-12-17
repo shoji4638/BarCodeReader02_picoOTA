@@ -2,6 +2,7 @@
 //  BtKeyboard.cpp  ―  Bluetooth キーボード（BtKeyboard.h 参照）
 // ============================================================
 #include "BtKeyboard.h"
+#include "ConOut.h"
 #include "AppConfig.h"
 #include "KeyLayout.h"
 // ライブラリのヘッダが出す警告（HID_Keyboard::begin の隠蔽）は自分のコードではないので抑える
@@ -57,7 +58,7 @@ void BtKeyboard::begin() {
   else          KeyboardBLE.begin(name_.c_str(), name_.c_str());
   started_ = true;
   changed_ = true;
-  Serial.printf("[bt] %s keyboard \"%s\" (%s) start\n", classic_ ? "Classic" : "BLE", name_.c_str(), address().c_str());
+  Con.printf("[bt] %s keyboard \"%s\" (%s) start\n", classic_ ? "Classic" : "BLE", name_.c_str(), address().c_str());
 }
 
 BtState BtKeyboard::state() const {
@@ -92,7 +93,7 @@ bool BtKeyboard::typeText(const String &s) {
     uint8_t u;
     bool shift;
     if (!KeyLayout::hidForChar(s[i], jis, u, shift)) {
-      Serial.printf("[bt] 打てない文字 '%c'\n", s[i]);
+      Con.printf("[bt] 打てない文字 '%c'\n", s[i]);
       return false;
     }
     if (!sendKeys(shift ? KeyLayout::HK_MOD_SHIFT : 0, u)) return false;
@@ -112,7 +113,7 @@ void BtKeyboard::doRefresh() {
   if (state() != BtState::Connected) {
     lastResult_ = "BT OFF";
     changed_ = true;
-    Serial.println(F("[bt] 未接続のため更新キーを送りません"));
+    Con.println(F("[bt] 未接続のため更新キーを送りません"));
     return;
   }
   bool ok;
@@ -139,7 +140,7 @@ void BtKeyboard::doRefresh() {
               : url.length() ? "BT PAGE " + g_cfg.processCode()
               : "BT " + what;
   changed_ = true;
-  Serial.printf("[bt] %s %s (%lu ms)\n", ok ? "送信" : "失敗", what.c_str(), (unsigned long)(millis() - t0));
+  Con.printf("[bt] %s %s (%lu ms)\n", ok ? "送信" : "失敗", what.c_str(), (unsigned long)(millis() - t0));
 }
 
 void BtKeyboard::update() {
@@ -147,7 +148,7 @@ void BtKeyboard::update() {
   if (s != lastState_) {
     lastState_ = s;
     changed_ = true;
-    Serial.printf("[bt] %s\n", s == BtState::Connected ? "接続" : s == BtState::Waiting ? "接続待ち" : "OFF");
+    Con.printf("[bt] %s\n", s == BtState::Connected ? "接続" : s == BtState::Waiting ? "接続待ち" : "OFF");
   }
   if (pending_ && millis() - reqAt_ >= dueAt_) {
     pending_ = false;
@@ -166,6 +167,6 @@ bool BtKeyboard::unpairAll() {
     if (type != BD_ADDR_TYPE_UNKNOWN) { le_device_db_remove(i); n++; }
   }
   gap_delete_all_link_keys();                             // Classic のリンクキー
-  Serial.printf("[bt] ペアリング情報を消しました（BLE %d 件・Classic 全部）\n", n);
+  Con.printf("[bt] ペアリング情報を消しました（BLE %d 件・Classic 全部）\n", n);
   return true;
 }

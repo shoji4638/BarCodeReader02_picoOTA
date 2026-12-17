@@ -107,6 +107,7 @@ def items_from_args(a):
         ("OTA 確認", "", "Set_OTA", "bar"),
         ("Wi-Fi 全削除", "注意：全部消える", "Set_WIFI_CLEAR", "bar"),
         ("再起動", "", "Set_REBOOT", "bar"),
+        ("リモート停止", "Wi-Fi 越しのコンソールを止める", "Set_REMOTE_OFF", "bar"),
     ]
     return items
 

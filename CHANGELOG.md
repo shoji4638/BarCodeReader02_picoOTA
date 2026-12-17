@@ -3,6 +3,23 @@
 版数は `BarCodeReader02/Version.h` の `FW_VERSION`。新しいものを上に追加する。
 MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参照。
 
+## v1000 step7 + リモートコンソール — 2026-12-17（ブランチ ArduinoIDE）
+
+USB シリアルで行っていたコマンド・設定変更を **Wi-Fi（TCP）越し**にもできるようにした（仕様書 5.4）。
+
+- RemoteConsole（新規）: `remote_enable=1` と `remote_password`（4文字以上）で、ポート `remote_port`（既定 2323）に待ち受ける。
+  telnet / nc / PuTTY / `bcr_fs.py --host` でつなぎ、パスワードを入れると USB と同じコマンドが使える（`put` も可）
+  - 同時に1台。3回まちがえると 60秒 受付停止。30秒パスワードなし・10分操作なしで切る。`exit` / `quit`
+  - ログイン中は本体のログも流れる。USB とリモートのどちらで打ったかを相手側に表示（パスワードは伏字）
+  - 送信は 8KB のリングバッファから `loop()` で少しずつ（本体を止めない）。受け取らない相手の分は捨てて知らせる
+- ConOut（新規）: 出力を `Con` にまとめた（`Serial.print` → `Con.print`。USB ＋ リモートへ）
+- Console: 入力元（USB / リモート）ごとに行をためる。`remote`（状態）・`remote kick`・`exit` を追加
+- 新しい設定 `remote_enable` / `remote_port` / `remote_password`（`show`・`get`・`cat` では伏字）。新しい設定コード `Set_REMOTE_OFF`
+- 情報ページの IP 行に `R2323`（待受け中）/ `R2323*`（接続中）
+- tools/bcr_fs.py: `--host IP[:port]` と `--password`（または環境変数 BCR_PASSWORD）で Wi-Fi 越しに `cmd` / `put` / `putdir`。
+  Wi-Fi 越しだけなら pyserial は不要
+- Modbus TCP・Bluetooth は見送り（理由は仕様書 5.4）
+
 ## v1000 step7 修正 — 2026-12-12（ブランチ ArduinoIDE）
 
 - **SW3 で画面が更新されるだけで工程の画面が開かない**不具合の修正。

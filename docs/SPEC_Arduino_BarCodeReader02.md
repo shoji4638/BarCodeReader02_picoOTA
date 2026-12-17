@@ -363,7 +363,8 @@ BarCodeReader02/
 ├── Ui.{h,cpp}            … LCD の画面構成
 ├── Leds.{h,cpp}          … LED（点滅は millis() で管理し、処理を止めない）
 ├── Buttons.{h,cpp}       … 押しボタン SW2〜SW5（デバウンス・長押し）
-└── OtaUpdater.{h,cpp}    … version.json の取得・比較・HTTPUpdate
+├── OtaUpdater.{h,cpp}    … version.json の取得・比較・ダウンロード・MD5 確認（11章）
+└── OtaJson.h             … version.json の小さな読み取り（PC で試験できる）
 ```
 
 ### 7.2 状態遷移
@@ -521,7 +522,7 @@ sequenceDiagram
 
 ---
 
-## 11. OTA（GitHub Releases）
+## 11. OTA（GitHub Releases）→ ステップ8で実装
 
 ### 11.1 仕組み
 
@@ -529,34 +530,66 @@ sequenceDiagram
 sequenceDiagram
     participant P as Pico
     participant G as GitHub Releases (latest)
-    P->>G: GET <ota_url>version.json（HTTPS, リダイレクトに従う）
-    G-->>P: {"version":1001,"bin":"BarCodeReader02.ino.bin","size":812345}
-    alt version > FW_VERSION かつ FS の空きが十分
-        P->>G: GET <ota_url>BarCodeReader02.ino.bin
-        G-->>P: バイナリ
-        Note over P: HTTPUpdate: FS に保存 → 再起動時に書換え
-        P->>P: 再起動（新しい版で起動）
+    participant A as release-assets.githubusercontent.com
+    P->>G: GET <ota_url>version.json（HTTPS, HTTP/1.0）
+    G-->>P: 302 → 署名付き URL
+    P->>A: GET（リダイレクトに従う）
+    A-->>P: {"version":1001,"bin":"BarCodeReader02_v1001.bin","size":717268,"md5":"…"}
+    alt version > FW_VERSION
+        P->>G: GET <ota_url>BarCodeReader02_v1001.bin（同じくリダイレクト）
+        G-->>P: バイナリ（Content-Length = size を確認）
+        Note over P: LittleFS の firmware.bin に書きながら MD5 を計算（Updater）<br/>合えば書換え指示を FS に書く（PicoOTA）
+        P->>P: 再起動 → OTA ブートローダーが firmware.bin をフラッシュへ写す → 再起動
     else
         Note over P: 今の版のまま運用を続ける
     end
 ```
 
+**3段のしくみ（arduino-pico の OTA）**
+
+1. 本体（アプリ）: ダウンロードした `.bin` を LittleFS の `firmware.bin` に保存。大きさと MD5 が合ったら、
+   「firmware.bin をフラッシュ先頭へ写せ」という**書換え指示**（CRC 付き）を FS に書いて再起動する
+2. OTA ブートローダー（フラッシュ先頭の 12KB, 全スケッチに入っている）: 起動のたびに書換え指示を探し、
+   あれば firmware.bin をアプリの領域へ写す（同じ内容のブロックは飛ばす）。終わったら指示を消して再起動
+3. 新しい版のアプリが起動 → `firmware.bin` を消し、`/ota_last.txt`（更新前・更新先の版）と FW_VERSION を比べて結果をログに出す
+
+- 写している途中で電源が切れても、指示が残っているので次の起動で最初から写し直す（ブートローダー自身の書換え中を除く）
+- FS（2MB）に `.bin`（約 700KB）を置くので、空きが `size + 32KB` 未満なら更新しない
+
 | 項目 | 仕様 |
 |---|---|
-| 確認するタイミング | 起動時 / `Set_OTA` / コンソールの `ota` |
-| URL | `https://github.com/shoji4638/BarCodeReader02_picoOTA/releases/latest/download/version.json`（「latest」なので、URL を変えずに常に最新の Release を参照できる） |
-| 版数の比較 | `version.json` の `version`（整数）とファーム内の `FW_VERSION` を比べる |
-| 失敗したとき | ダウンロードや検証が失敗したら更新せず、今の版で起動を続ける（LED_ERROR を点滅） |
-| HTTPS | v1.0 は `WiFiClientSecure::setInsecure()`（証明書を検証しない）。将来、ルート CA を組み込む |
-| 前提 | リポジトリが public であること（2026-12-08 時点で public を確認済み。private にするとトークンが必要になる） |
+| 確認するタイミング | 起動時（`ota_enable=1`, Wi-Fi 接続後）/ `Set_OTA` / コンソールの `ota`（入れる）・`ota check`（確認だけ）。運用中の依頼は送信中でないときに行う |
+| URL | `ota_url`（既定 `https://github.com/shoji4638/BarCodeReader02_picoOTA/releases/latest/download/`）+ `version.json`。`http://` も可（PC の簡易サーバーで試験するとき） |
+| version.json | `version`（整数）、基板 V1.00 用 `bin` `size` `md5`、試作基板用 `bin_proto` `size_proto` `md5_proto`（無ければ試作は更新しない） |
+| 版数の比較 | `version` > `FW_VERSION` のときだけ（同じ・古い版には戻さない） |
+| 検証 | Content-Length = `size`、全体の MD5 = `md5`。合わなければ firmware.bin を消して何もしない |
+| HTTPS | `WiFiClientSecure::setInsecure()`（証明書は検証しない）。中身は md5 で確かめる（version.json ごと差し替えられると防げない → 将来ルート CA を組み込む） |
+| 止まる時間 | ダウンロード中（1分ほど）は loop() が止まる。ウォッチドッグはその間だけ 16秒（RP2350 の上限 約16.7秒）にして蹴り続け、終わったら 8秒に戻す。20秒データが来なければ中止 |
+| 失敗したとき | 今の版で運用を続ける。起動画面 / 結果欄に `HTTP NG` `MD5 NG` などを赤、LED4 3秒。Release が無い（404）ときは `NO REL`（灰） |
+| 繰返し防止 | 入れたのに版が変わらなかった（`.bin` の中身が古い版など）ときは、その版を `/ota_skip.txt` に記録し、**自動では入れない**（手動の `ota` / `Set_OTA` なら入れ直す） |
+| 前提 | リポジトリが public であること（2026-12-17 時点で public。private にするとトークンが必要になる） |
 
-### 11.2 リリース手順
+結果の表示: 起動画面 `OTA ... v1000 OK`（最新）/ `v1001 OK` → 再起動 / 更新後の起動で `v1001 NEW`。
+運用中は結果欄に `OTA D 45%`（ダウンロード中）→ `OTA v1001 REBOOT` / `OTA LATEST v1000`。情報ページの OTA 行に Release の版（`OTA on(R1001)`）。
 
-1. `Version.h` の `FW_VERSION` を上げる（例: 1001）
-2. Arduino IDE の「スケッチ → コンパイルしたバイナリを出力」で `.bin` を作る
-3. `version.json` を作る（`version`, `bin`, `size`）
-4. GitHub で Release（タグ `v1001`）を作り、`.bin` と `version.json` を添付する
-5. 「Latest」にすると、各端末が次の起動時に更新する
+### 11.2 リリース手順（GitHub Actions）
+
+1. `Version.h` の `FW_VERSION` を上げる（例: 1001）。`CHANGELOG.md` に `## v1001 …` の節を書く
+2. コミットして push し、タグ `v1001` を付けて push する
+   ```
+   git tag v1001
+   git push origin v1001
+   ```
+3. `.github/workflows/release.yml` が動き、基板 V1.00 用・試作用をビルド → `tools/make_release.py` で `version.json` を作り →
+   Release「BarCodeReader02 v1001」（`.bin` 2つ、`version.json`、書込み用の `.uf2`）を作って **Latest** にする。
+   タグと FW_VERSION が違うと止まる（版数の上げ忘れ防止）
+4. 各本体は次の起動時（または `Set_OTA` / `ota`）に更新する
+
+手で作るときは、Arduino IDE の「スケッチ → コンパイルしたバイナリを出力」でできた `.bin` から
+`python tools/make_release.py --bin <V1.00用.bin> [--bin-proto <試作用.bin>]` で `release/` に `version.json` を作り、Release に添付する。
+
+**Release を作る前の試験**: PC で `python -m http.server 8000`（.bin と version.json のフォルダで）を動かし、
+本体で `set ota_url http://<PCのIP>:8000/` → `ota`。終わったら `set ota_url` を元に戻す（README 3.0）。
 
 ### 11.3 MicroPython 版からの移行（注意）
 
@@ -591,7 +624,7 @@ sequenceDiagram
 | 6 | サーバー改修（スレッド化・応答コード・バインド変数）→ **kadoma_seisan `barcode_v2` で実装済み（DB は偽物で試験済み）** | 本番 DB で、複数台を同時に読んでも詰まらない |
 | 7 | BT キーボード（BLE, 工程の画面を開き直す / F5 / Ctrl+R）→ **作成済み（ビルド確認済み・実機未確認）** | 読込のたびに PC のブラウザが再読込される |
 | 7+ | リモートコンソール（Wi-Fi の TCP, 5.4）→ **作成済み（ビルド確認済み・実機未確認）** | PC から `bcr_fs.py --host <IP> cmd show` |
-| 8 | OTA（Releases） | v1000 → v1001 に自動で更新される |
+| 8 | OTA（Releases）→ **作成済み（ビルド確認済み・実機未確認）** | v1000 → v1001 に自動で更新される |
 | 9 | ウォッチドッグ・連続運転試験 | 24時間の連続運転 |
 
 ---

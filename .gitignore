@@ -8,3 +8,4 @@ BarCodeReader02/data/
 !BarCodeReader02/fs_sample/*.txt
 # 設定コードのシート（Wi-Fi のパスワード入りの QR を含むことがある）
 setting_codes*.pdf
+release/

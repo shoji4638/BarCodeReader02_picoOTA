@@ -48,6 +48,7 @@
 #include "BtKeyboard.h"
 #include "ConOut.h"
 #include "RemoteConsole.h"
+#include "OtaUpdater.h"
 #include <WiFi.h>
 
 // ---- 状態遷移（仕様書 7.2）。ステップ2では Boot → LoadConfig → Ready を使う ----
@@ -74,6 +75,7 @@ static void demoStop();
 static void handleSendDone();
 static void btTest();
 static void updateBtLed();
+static void runOta(bool install, bool manual);
 
 // ---- デモ表示（画面の確認用。コンソールの demo on/off/next で操作） ----
 static bool     g_demo     = false;
@@ -88,6 +90,9 @@ constexpr uint32_t SET_RESULT_MS    = 3000;    // 設定コードの結果を表
 static bool     g_readyPending = false;       // true：g_readyAt から SET_RESULT_MS 後に結果欄を READY に戻す
 static uint32_t g_readyAt = 0;                // （millis() の桁あふれ 49.7日でも正しく動くよう、引き算で比べる）
 static uint32_t g_pageAt = 0;
+// OTA の依頼（設定コード・コンソールから）。送信中でないときに loop() で行う
+enum class OtaReq : uint8_t { None, Check, Install };
+static OtaReq   g_otaReq = OtaReq::None;
 
 static void printBanner() {
   Con.println();
@@ -188,8 +193,9 @@ static void showInfoPage() {
            + (RemoteConsole::listening() ? " R" + String(RemoteConsole::port()) + (RemoteConsole::peer().length() ? "*" : "") : String(""));
   l[n++] = !g_bt.started() ? String("BT   off")
            : "BT   " + g_bt.name() + (g_bt.state() == BtState::Connected ? " CONN" : " WAIT");
-  l[n++] = String("OTA ") + (g_cfg.otaEnable() ? "on" : "off") + " Set " + (g_cfg.settingCodeEnable() ? "on" : "off")
-           + " LCD " + g_cfg.lcdBacklight() + "%";
+  l[n++] = String("OTA ") + (g_cfg.otaEnable() ? "on" : "off")
+           + (g_ota.latestVersion() >= 0 ? "(R" + String(g_ota.latestVersion()) + ")" : String(""))
+           + " Set " + (g_cfg.settingCodeEnable() ? "on" : "off") + " LCD" + g_cfg.lcdBacklight() + "%";
   l[n++] = (fsOk ? "FS " + String((uint32_t)(fi.usedBytes / 1024)) + "/" + String((uint32_t)(fi.totalBytes / 1024)) + "K"
                  : String("FS NG"))
            + " Up " + String(up / 3600) + "h" + String(up / 60 % 60) + "m";
@@ -266,6 +272,20 @@ static void demoStop() {
 
 // ---- 本体側のコンソールコマンド（Console から呼ばれる） ---------------
 static bool appCommand(const String &cmd, const String &args) {
+  if (cmd == "ota") {
+    if (args == "status") {
+      Con.printf("本体 v%d  ota_enable=%d  url=%s\n", FW_VERSION, g_cfg.otaEnable() ? 1 : 0, g_cfg.otaUrl().c_str());
+      if (g_ota.lastCheckAt())
+        Con.printf("前回 %lus 前: %s\n", (unsigned long)((millis() - g_ota.lastCheckAt()) / 1000), g_ota.lastMessage().c_str());
+      else
+        Con.println(F("まだ確認していません（ota check）"));
+      return true;
+    }
+    if (args.length() && args != "check") { Con.println(F("使い方: ota（入れて再起動） | ota check（確認だけ） | ota status")); return true; }
+    g_otaReq = (args == "check") ? OtaReq::Check : OtaReq::Install;
+    if (g_sender.busy()) Con.println(F("送信が終わったら行います"));
+    return true;
+  }
   if (cmd == "info") {
     showInfoPage();
     Con.println(F("情報ページを表示（SW2 か info でもう一度 → 戻る）"));
@@ -364,7 +384,7 @@ static void processScan(const String &code) {
         delay(500);
         rebootNow("Set_BT_UNPAIR");      // BT を作り直すため再起動
         break;
-      case SettingCode::Action::OtaCheck: msg += ": step8"; kind = ResultKind::Info; break;
+      case SettingCode::Action::OtaCheck: g_otaReq = OtaReq::Install; kind = ResultKind::Info; break;
       default: break;
     }
     if (msg.length()) Ui::setResult(kind, msg);
@@ -489,6 +509,39 @@ static void handleButtons() {
   }
 }
 
+// ---- OTA（運用中: 設定コード Set_OTA・コンソール ota）------------------
+// ダウンロード中（1分ほど）は読取りを受け付けない（リーダーの待ち行列 8件には残る）
+static void runOta(bool install, bool manual) {
+  if (g_demo) demoStop();
+  if (Ui::pageActive()) refreshMain();
+  g_state = AppState::Updating;
+  Ui::setResult(ResultKind::Info, "OTA CHECK...");
+  g_leds.set(LedId::Net, true);
+  const OtaUpdater::Result r = g_ota.check(install, manual, [](const char *phase, int pct) {
+    rp2040.wdt_reset();
+    g_leds.update();
+    if (pct >= 0) Ui::setResult(ResultKind::Info, String("OTA ") + phase[0] + " " + pct + "%");
+  }, WDT_TIMEOUT_MS);
+  g_leds.set(LedId::Net, false);
+  ResultKind kind = ResultKind::Ng;
+  String text = String("OTA ") + OtaUpdater::resultName(r);
+  switch (r) {
+    case OtaUpdater::Result::Staged:
+      Ui::setResult(ResultKind::Ok, String("OTA v") + g_ota.latestVersion() + " REBOOT");
+      delay(1000);
+      rebootNow("OTA");
+      return;
+    case OtaUpdater::Result::UpToDate:   kind = ResultKind::Ok;   text = String("OTA LATEST v") + FW_VERSION; break;
+    case OtaUpdater::Result::NewerFound: kind = ResultKind::Warn; text = String("OTA NEW v") + g_ota.latestVersion(); break;
+    case OtaUpdater::Result::NoRelease:  kind = ResultKind::Warn; break;
+    default: g_leds.pulse(LedId::Error, 3000); break;
+  }
+  Ui::setResult(kind, text);
+  g_state = AppState::Ready;
+  g_readyAt = millis();
+  g_readyPending = true;
+}
+
 void setup() {
   Serial.begin(115200);
   const uint32_t t0 = millis();
@@ -564,7 +617,39 @@ void setup() {
   Ui::bootResult(ResultKind::Ok, (String(SCAN_BAUD) + "bps").c_str());
 
   // 以降のステップで実装する項目
-  Ui::bootStep("OTA");    Ui::bootResult(ResultKind::Info, "SKIP");
+  // ---- OTA（ステップ8）: 新しい版があれば入れて再起動 ----
+  Ui::bootStep("OTA");
+  {
+    const String done = g_ota.bootCleanup();
+    if (done.startsWith("!")) {                       // 入れたのに版が変わらなかった
+      Ui::bootResult(ResultKind::Ng, done.substring(1).c_str());
+      g_leds.pulse(LedId::Error, 3000);
+    } else if (done.length()) {
+      Ui::bootResult(ResultKind::Ok, (String("v") + FW_VERSION + " NEW").c_str());
+    } else if (!g_cfg.otaEnable()) {
+      Ui::bootResult(ResultKind::Info, "OFF");
+    } else if (!g_net.connected()) {
+      Ui::bootResult(ResultKind::Info, "NO WIFI");
+    } else {
+      const OtaUpdater::Result r = g_ota.check(true, false, [](const char *phase, int pct) {
+        rp2040.wdt_reset();
+        g_leds.update();
+        Ui::bootProgress(pct < 0 ? phase : (String(pct) + "%").c_str());
+      }, WDT_TIMEOUT_MS);
+      if (r == OtaUpdater::Result::Staged) {
+        Ui::bootResult(ResultKind::Ok, (String("v") + g_ota.latestVersion() + " OK").c_str());
+        delay(800);
+        rebootNow("OTA");
+      } else if (r == OtaUpdater::Result::UpToDate) {
+        Ui::bootResult(ResultKind::Ok, (String("v") + FW_VERSION + " OK").c_str());
+      } else if (r == OtaUpdater::Result::NoRelease) {
+        Ui::bootResult(ResultKind::Info, "NO REL");
+      } else {
+        Ui::bootResult(ResultKind::Ng, OtaUpdater::resultName(r));   // 今の版で運用を続ける
+        g_leds.pulse(LedId::Error, 3000);
+      }
+    }
+  }
   // ---- Bluetooth キーボード（ステップ7） ----
   Ui::bootStep("BT");
   if (g_cfg.btEnable()) {
@@ -627,6 +712,12 @@ void loop() {
   if (g_readyPending && millis() - g_readyAt >= SET_RESULT_MS) {   // 設定コードの結果表示を戻す
     g_readyPending = false;
     Ui::setResult(ResultKind::Info, "READY");
+  }
+
+  if (g_otaReq != OtaReq::None && g_state == AppState::Ready && !g_sender.busy()) {
+    const bool install = (g_otaReq == OtaReq::Install);
+    g_otaReq = OtaReq::None;
+    runOta(install, true);
   }
 
   if (Ui::pageActive() && millis() - g_pageAt >= INFO_PAGE_MS) refreshMain();

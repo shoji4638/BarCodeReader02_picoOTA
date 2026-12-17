@@ -1,0 +1,83 @@
+# ============================================================
+#  OTA リリース（BarCodeReader02 Arduino 版）
+# ------------------------------------------------------------
+#  ・タグ v<FW_VERSION>（例 v1001）を push すると、基板 V1.00 用と試作用をビルドし、
+#    .bin と version.json を添付した Release を作って「Latest」にする。
+#    → 各本体が次の起動時（または Set_OTA / コンソールの ota）に更新する
+#  ・Actions 画面から手で実行（workflow_dispatch）したときはビルドだけ（Release は作らない）。
+#    できたファイルは Artifacts からダウンロードできる
+#  ・タグと Version.h の FW_VERSION が違うと止める（版数を上げ忘れると、本体が更新し続けるため）
+#  仕様書: docs/SPEC_Arduino_BarCodeReader02.md 11.2
+# ============================================================
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  FQBN: "rp2040:rp2040:rpipico2w:flash=4194304_2097152,ipbtstack=ipv4btcble"
+  CORE: "rp2040:rp2040@6.5.0"
+  CORE_URL: "https://github.com/earlephilhower/arduino-pico/releases/download/global/package_rp2040_index.json"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 版数の確認
+        id: ver
+        run: |
+          VER=$(sed -n 's/^#define[[:space:]]\+FW_VERSION[[:space:]]\+\([0-9]\+\).*/\1/p' BarCodeReader02/Version.h)
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "FW_VERSION=$VER"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$VER" ]; then
+            echo "::error::タグ ${GITHUB_REF_NAME} と FW_VERSION $VER が違います（Version.h を上げてからタグを付けてください）"
+            exit 1
+          fi
+
+      - name: arduino-cli
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR=$HOME/bin sh
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: ボード・ライブラリ
+        run: |
+          arduino-cli core update-index --additional-urls "$CORE_URL"
+          arduino-cli core install "$CORE" --additional-urls "$CORE_URL"
+          arduino-cli lib install "Adafruit GFX Library@2.0.0" "Adafruit BusIO@1.17.4" "Adafruit ILI9341@1.7.1"
+
+      - name: ビルド（V1.00 / 試作）
+        run: |
+          for rev in 100 0; do
+            arduino-cli compile --fqbn "$FQBN" --warnings default \
+              --build-property "compiler.cpp.extra_flags=-DBOARD_REV=$rev" \
+              --output-dir "out$rev" BarCodeReader02
+          done
+
+      - name: version.json
+        run: python3 tools/make_release.py --bin out100/BarCodeReader02.ino.bin --bin-proto out0/BarCodeReader02.ino.bin -o release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-v${{ steps.ver.outputs.version }}
+          path: |
+            release/
+            out100/BarCodeReader02.ino.uf2
+
+      - name: Release を作る（タグのときだけ）
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=${{ steps.ver.outputs.version }}
+          # CHANGELOG.md の「## v<版>」の節をリリースノートにする（なければ一言）
+          awk -v v="## v$VER" 'index($0,v)==1{p=1;print;next} /^## /{if(p)exit} p' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "BarCodeReader02 v$VER" > notes.md
+          cp out100/BarCodeReader02.ino.uf2 "release/BarCodeReader02_v${VER}.uf2"
+          gh release create "$GITHUB_REF_NAME" release/* --title "BarCodeReader02 v$VER" --notes-file notes.md --latest

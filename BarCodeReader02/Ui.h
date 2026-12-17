@@ -43,6 +43,7 @@ namespace Ui {
   void bootScreen();                    // 題名と版数
   void bootStep(const char *label);     // 「label ...」を1行追加
   void bootResult(ResultKind kind, const char *text);  // 直前の行の右端に結果
+  void bootProgress(const char *text);  // 今の行の右端に途中経過（bootResult で上書きして次の行へ）
 
   // ---- 運用画面 ------------------------------------------------
   void mainScreen();                    // 枠を描き、全欄を描き直す

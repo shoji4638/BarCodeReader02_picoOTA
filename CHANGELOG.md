@@ -3,6 +3,24 @@
 版数は `BarCodeReader02/Version.h` の `FW_VERSION`。新しいものを上に追加する。
 MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参照。
 
+## v1000 step8 — 2026-12-17（ブランチ ArduinoIDE）
+
+開発ステップ8：OTA（GitHub Releases からの自動更新, 仕様書 11章）。
+
+- OtaUpdater（新規）: `<ota_url>version.json` を読み、`version` > FW_VERSION なら `.bin` を LittleFS の `firmware.bin` に保存しながら
+  大きさ・MD5 を確認 → 書換え指示（PicoOTA）→ 再起動。OTA ブートローダーが写して新しい版で起動する
+  - HTTPS（証明書は検証しない。中身は md5 で確認）。GitHub の latest/download のリダイレクトに従う。`http://` も可（PC で試験）
+  - 起動時（`ota_enable=1`）/ `Set_OTA` / コンソール `ota`・`ota check`・`ota status`。運用中は送信中でないときに行う
+  - ダウンロード中だけウォッチドッグを 16秒にして蹴り続ける。20秒止まったら中止。失敗したら今の版のまま（firmware.bin も消す）
+  - 基板ごとの .bin（V1.00: `bin`、試作: `bin_proto`）
+  - 更新後の起動で結果を確認（`/ota_last.txt`）。入れても版が変わらなかった版は `/ota_skip.txt` に残し、自動では入れない（再起動の繰返し防止）
+  - Release がまだ無い（404）ときは起動画面 `NO REL`（エラーにしない）
+- OtaJson.h（新規）: version.json の読み取り。PC で試験（15項目）
+- 起動画面に途中経過（`Ui::bootProgress`）。情報ページの OTA 行に Release の版
+- tools/make_release.py（新規）: `.bin` から `version.json`（size・md5）を作る。UF2 を渡したら止める
+- .github/workflows/release.yml（新規）: タグ `v<版>` の push で2基板分ビルド → Release（Latest）。タグと FW_VERSION が違えば止める
+- ※ BearSSL（HTTPS）が入ったため、プログラムは約 108KB 増えて 693KB（33%）
+
 ## v1000 step7 + リモートコンソール — 2026-12-17（ブランチ ArduinoIDE）
 
 USB シリアルで行っていたコマンド・設定変更を **Wi-Fi（TCP）越し**にもできるようにした（仕様書 5.4）。

@@ -29,6 +29,35 @@ Raspberry Pi Pico 2 W ＋ シリアルバーコードリーダー ＋ ILI9341 LC
 
 > MicroPython 版の `config.txt` / `ssid_list.txt` は引き継がれない（4.2 のコンソールで入れ直す）。
 
+## 3.0 開発ステップ8（OTA）の確認方法
+
+GitHub に Release を作る前に、**PC の簡易 HTTP サーバー**から更新できるかを確かめる（仕様書 11章）。
+試験用ファイル（`ota_test_v1001.zip`）: `BarCodeReader02_v1000_step8.uf2`（書込み用）、`BarCodeReader02_v1001.bin`・`_proto.bin`（版数だけ 1001 にした同じ中身）、`version.json`。
+
+1. `BarCodeReader02_v1000_step8.uf2` を書き込む（BOOTSEL）。起動画面の OTA 行は `NO REL`（まだ Release が無い）
+2. PC（本体と同じ LAN）で zip を展開したフォルダに入り、簡易サーバーを動かす
+   ```bash
+   python -m http.server 8000
+   ```
+   Windows のファイアウォールで Python の受信を許可する
+3. 本体のコンソール（USB か リモート）で
+   ```
+   set ota_url http://<PCのIP>:8000/
+   ota check        … [ota] 新しい版 v1001（BarCodeReader02_v1001.bin, 717268 bytes）
+   ota              … 結果欄 OTA D 5%→100% → OTA v1001 REBOOT → 再起動
+   ```
+   再起動後、ブートローダーが書き換えて（数秒）もう一度再起動する
+4. 確かめること
+   - 起動画面の題名が `v1001 step8-otatest`、OTA 行が `v1001 NEW`、シリアルに `[ota] 更新できました: v1000 -> v1001`
+   - `show` で設定・`wifi list` が残っている（FS は消えない）。`ls` に `firmware.bin` が残っていない
+   - もう一度 `ota` → `OTA LATEST v1001`（同じ版は入れない）
+   - 失敗の確かめ: `version.json` の md5 を1文字変えて v1000 から `ota` → `OTA MD5 NG`（赤）で今の版のまま
+5. 終わったら元に戻す
+   - `set ota_url https://github.com/shoji4638/BarCodeReader02_picoOTA/releases/latest/download/`
+   - **UF2（v1000）を書き込み直す**。試験版 v1001 のままだと、本番の v1001 が出ても「同じ版」なので更新されない
+
+**本番の Release**: `Version.h` の FW_VERSION を上げてタグ `v<版>` を push すると GitHub Actions が作る（仕様書 11.2）。
+
 ## 3.1 リモートコンソール（Wi-Fi 越しの保守）の確認方法
 
 USB のコンソールと同じコマンドを、PC から Wi-Fi 越しに使う（仕様書 5.4）。**暗号化されないので工場内 LAN だけで使う。**
@@ -271,10 +300,13 @@ python bcr_fs.py --host 10.16.x.x put config.txt # Wi-Fi 越し（3.1 のリモ�
 | `BtKeyboard.{h,cpp}`, `KeyLayout.h` | Bluetooth キーボード（ブラウザの画面を開き直す）・JIS/US の打ち分け |
 | `Console.{h,cpp}` | 保守コンソール（1行ずつのコマンド・`put` でファイル受信。USB とリモートの両方から） |
 | `ConOut.{h,cpp}` | 出力先 `Con`（USB シリアル ＋ ログイン中のリモートへ同じ内容を出す） |
+| `OtaUpdater.{h,cpp}`, `OtaJson.h` | OTA（version.json を読み、新しい版を firmware.bin に保存して MD5 を確認 → 再起動で書換え） |
 | `RemoteConsole.{h,cpp}` | Wi-Fi（TCP, 既定 2323）越しのコンソール。パスワード・1台だけ・止めない送信 |
 | `fs_sample/` | `/config.txt`・`/wifi.txt` のサンプル（`data/` にコピーして使う） |
 | `../tools/bcr_fs.py` | PC から FS へファイルを送る・コマンドを打つツール（USB シリアル / `--host` で Wi-Fi） |
 | `../tools/test_server.py` | 試験用サーバー（本番と同じ返信、異常系も再現） |
+| `../tools/make_release.py` | OTA 用の `.bin` と `version.json` を作る（GitHub Actions からも使う） |
+| `../.github/workflows/release.yml` | タグ `v<版>` の push でビルドして Release を作る |
 | `../tools/make_setting_codes.py` | 設定バーコード / Wi-Fi QR の印刷用シート（PDF）を作る |
 | `Version.h` | 版数（FW_VERSION = 1000〜） |
 | `Pins.h` | ピン定義（基板 V1.00 / 試作を `BOARD_REV` で切替）・LCD の SPI 速度と向き |
@@ -282,4 +314,4 @@ python bcr_fs.py --host 10.16.x.x put config.txt # Wi-Fi 越し（3.1 のリモ�
 | `Leds.{h,cpp}` | 状態 LED（点灯・点滅・一定時間点灯を millis() で管理） |
 | `Ui.{h,cpp}` | LCD の画面（起動画面・運用画面・情報ページ。変わった欄だけ描き直す）・バックライト |
 
-以降のステップで Sender / Scanner / BtKeyboard / OtaUpdater を追加する（仕様書 7.1）。
+

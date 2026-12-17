@@ -245,9 +245,16 @@ void bootResult(ResultKind kind, const char *text) {
     case ResultKind::Info: c = C_DIM;          break;
     default: break;
   }
-  const String s(text);
+  String s(text);
+  while (s.length() < 10) s = " " + s;   // bootProgress の表示を消す
   textAt(W - s.length() * CW * 2 - 10, bootY, s, 2, c, C_BG);
   bootY += 20;
+}
+
+void bootProgress(const char *text) {
+  String s(text);
+  while (s.length() < 10) s = " " + s;   // 右寄せ・幅を固定して前の表示を消す
+  textAt(W - s.length() * CW * 2 - 10, bootY, s, 2, C_DIM, C_BG);
 }
 
 void mainScreen() {

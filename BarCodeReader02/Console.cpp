@@ -71,7 +71,7 @@ void printHelp() {
     "  remote                 状態（待受け・接続中の相手・ログイン回数）\n"
     "  remote kick            接続中のリモートを切る\n"
     "  exit / quit            （リモートから）切断する\n"
-    "  ota                    （ステップ8 で実装）"));
+    "  ota [check|status]     OTA: 新しい版があれば入れて再起動 / 確認だけ / 前回の結果"));
 }
 
 void cmdShow() {
@@ -366,7 +366,6 @@ void execute(const String &lineIn) {
       Con.println(ok ? F("OK: フォーマットしました。設定を作り直すには reboot") : F("NG: フォーマットできませんでした"));
     }
   }
-  else if (cmd == "ota")      Con.println(F("OTA はステップ8で実装します"));
   else if (cmd == "scan") {
     if (args.length() == 0) {
       Con.printf("reader: %lu 件受信, 待ち行列あふれ %lu 件, 長すぎ %lu 件\n", (unsigned long)g_scanner.received(),

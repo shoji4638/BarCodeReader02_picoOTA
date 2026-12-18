@@ -605,6 +605,7 @@ void setup() {
   g_leds.begin();
   Con.println(F("LED self test"));
   g_leds.selfTest();
+  rp2040.wdt_reset();
 
   g_btns.begin();
 
@@ -612,6 +613,7 @@ void setup() {
   Con.println(F("LCD init"));
   Ui::begin();
   Ui::colorTest();
+  rp2040.wdt_reset();
   Ui::bootScreen();
 
   Ui::bootStep("LED");    Ui::bootResult(ResultKind::Ok,   "OK");
@@ -741,6 +743,7 @@ void setup() {
   Con.println(F("ready.  help でコマンド一覧"));
   if (g_cfg.wifiCount() == 0) Con.println(F("※ Wi-Fi が未登録です:  wifi add <ssid> <pass>"));
   Console::printPrompt();
+  Health::setupDone();
 }
 
 void loop() {

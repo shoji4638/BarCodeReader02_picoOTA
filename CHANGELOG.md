@@ -18,6 +18,9 @@ MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参
 - tools/longrun.py（新規）: 連続運転試験。`stat raw` を一定間隔で CSV に記録、再起動の検出（前回の終わり方も）、
   切断時のつなぎ直し、`--scan-every` で読取りの模擬、終わりにまとめ。模擬の本体で試験（再起動の検出・件数の合計）
 - tools/bcr_fs.py: TCP が切れたことを知らせる（longrun.py 用）
+- 実機確認（2026-12-18）: `wdt test yes` → `WDT in Console (up 0h00m31s)`、/bootlog.txt に SOFT RESET（UF2 書込み）/ POWER ON / REBOOT console / WDT が正しく残る。
+  運用中の区間の最大は Bt 1.7ms・Net 1.3ms・Ui 10ms（ウォッチドッグ 8秒に対し十分小さい）
+- 修正: 「loop 1回の最大」に起動処理の時間（20.6秒）が入っていた → setup() の最後から測る。起動の前半（約 4.8秒）でもウォッチドッグを蹴る
 
 ## v1000 step8 修正 — 2026-12-18（ブランチ ArduinoIDE）
 

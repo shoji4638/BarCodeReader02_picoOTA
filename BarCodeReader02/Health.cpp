@@ -151,6 +151,11 @@ void phase(Phase p) {
   watchdog_hw->scratch[3] = watchdog_hw->scratch[0] ^ (uint32_t)p ^ watchdog_hw->scratch[2] ^ CHECK_KEY;
 }
 
+void setupDone() {
+  phase(Phase::Idle);
+  s_loopAt = micros();          // 1回目の loop に起動処理の時間を含めない
+}
+
 void loopEnd() {
   phase(Phase::Idle);
   const uint32_t now = micros();

@@ -35,6 +35,7 @@ namespace Health {
   void captureAtBoot();                 // setup() の最初に1回（scratch を読んでから ALIVE にする）
   void logBoot();                       // FS が使えるようになってから1回（/bootlog.txt・/health.txt）
   void phase(Phase p);                  // 区間の始まり
+  void setupDone();                     // setup() の最後（loop の時間をここから測る）
   void loopEnd();                       // loop() の最後（1秒ごとに秒数・空きメモリを記録）
   void markReboot(const char *why);     // 自分で再起動する直前（CLEAN + 理由）
 

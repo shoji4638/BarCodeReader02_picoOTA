@@ -10,3 +10,4 @@ BarCodeReader02/data/
 setting_codes*.pdf
 release/
 longrun_*.csv
+__pycache__/

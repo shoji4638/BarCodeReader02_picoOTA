@@ -18,6 +18,8 @@ MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参
   つまり「DHCP 中にリンクが切れた」のではなく、**参加そのものが失敗していた**（AP が見つからない / 失敗）
   - WAIT IP の失敗理由を正しく表示: `AP not found (NONET)` / `join failed (FAIL)` / `auth failed (password?)`
   - NONET / FAIL のときは、同じ AP を 1秒おいて 2回までやり直す（5秒待って全体をスキャンし直す前に）。BADAUTH はやり直さない
+  - 実機で確認（step8d, 電源投入2回）: 1回目は2回とも `join failed (FAIL)`（依頼から 3101ms）→ 1秒後のやり直しで接続。
+    起動から接続まで約 5秒短くなった（全体の再スキャン・5秒待ちが不要に）。起動直後の1回目だけ約3.1秒で失敗する原因は CYW43 / AP 側で未解明
 
 ## v1000 step8 — 2026-12-17（ブランチ ArduinoIDE）
 

@@ -352,6 +352,10 @@ static void rebootNow(const char *why) {
   Ui::setResult(ResultKind::Info, "REBOOT...");
   g_leds.allOff();
   Con.flush();
+  RemoteConsole::close("再起動");
+  // AP に「切断」を伝えてから再起動する。伝えないと AP は古い接続が残っていると思い、
+  // 再起動後の最初の接続を DHCP の途中で切ることがある（OTA 後の起動で見られた link lost while DHCP）
+  if (WiFi.status() == WL_CONNECTED) WiFi.disconnect();
   delay(300);
   rp2040.reboot();
 }

@@ -3,6 +3,14 @@
 版数は `BarCodeReader02/Version.h` の `FW_VERSION`。新しいものを上に追加する。
 MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参照。
 
+## v1000 step8 修正 — 2026-12-18（ブランチ ArduinoIDE）
+
+実機で OTA を試験（PC の HTTP サーバーから v1000 → v1001。717KB を 18秒、設定・Wi-Fi は残る）。その結果から:
+
+- 再起動の前に Wi-Fi を切断する（`WiFi.disconnect()`）。OTA 後の起動で最初の接続が `link lost while DHCP` で切れていた
+  （AP に古い接続が残っていたためと考えられる）。リモート接続も先に閉じる
+- 更新後の起動で、書換え指示 `otacommand.bin`（中身はブートローダーが消し済み）もファイルごと消す
+
 ## v1000 step8 — 2026-12-17（ブランチ ArduinoIDE）
 
 開発ステップ8：OTA（GitHub Releases からの自動更新, 仕様書 11章）。

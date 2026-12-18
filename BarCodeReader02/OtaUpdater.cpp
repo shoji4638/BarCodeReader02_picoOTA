@@ -21,6 +21,7 @@ namespace {
 constexpr const char *FW_FILE    = "firmware.bin";   // Updater が書く名前（PicoOTA もこの名前で読む）
 constexpr const char *STATE_FILE = "/ota_last.txt";  // 再起動前に「どの版へ更新したか」を残す
 constexpr const char *SKIP_FILE  = "/ota_skip.txt";  // 自動では入れない版
+constexpr const char *CMD_FILE   = "otacommand.bin"; // PicoOTA の書換え指示
 constexpr size_t   JSON_MAX      = 2048;
 constexpr uint32_t HTTP_TIMEOUT  = 10000;            // 1回の読み待ち [ms]
 constexpr uint32_t STALL_MS      = 20000;            // ダウンロードが止まったら諦める
@@ -96,6 +97,9 @@ String OtaUpdater::bootCleanup() {
     LittleFS.remove(FW_FILE);
     Con.println(F("[ota] firmware.bin を消しました"));
   }
+  // 書換え指示のファイル（PicoOTA が書き、ブートローダーが済んだら中身を消す）。
+  // アプリが動いている = 指示は済んでいる（または無効）ので、ファイルごと消してよい
+  if (LittleFS.exists(CMD_FILE)) LittleFS.remove(CMD_FILE);
   String ret;
   File f = LittleFS.open(STATE_FILE, "r");
   if (f) {
@@ -206,6 +210,7 @@ OtaUpdater::Result OtaUpdater::check(bool install, bool manual, Progress cb, uin
     return fail(Result::HttpError, bin.c_str() + String(" を取れません（") + e + "）");
   }
   const int len = c.http.getSize();
+  Con.printf("[ota] HTTP %d  Content-Length %d\n", code, len);
   if (len != size) {
     c.http.end();
     return fail(Result::DownloadError, "大きさが version.json と違います（" + String(len) + " / " + String(size) + "）");
@@ -215,21 +220,28 @@ OtaUpdater::Result OtaUpdater::check(bool install, bool manual, Progress cb, uin
     return fail(Result::NoSpace, "Update.begin 失敗（エラー " + String(Update.getError()) + "）");
   }
   Update.setMD5(md5.c_str());
+  Con.println(F("[ota] firmware.bin に書き込み開始"));
 
   WiFiClient *s = c.http.getStreamPtr();
   static uint8_t buf[2048];
   int32_t got = 0;
   int lastPct = -1;
-  uint32_t lastData = millis();
+  uint32_t lastData = millis(), lastLog = millis();
+  uint32_t tRead = 0, tWrite = 0;                 // 受信・書込みにかかった時間（遅いときの切分け用）
   const uint32_t t0 = millis();
   while (got < size) {
     rp2040.wdt_reset();
     const int av = s ? s->available() : 0;
     if (av > 0) {
       const size_t want = min((size_t)av, min(sizeof(buf), (size_t)(size - got)));
-      const size_t n = s->readBytes(buf, want);
-      if (n == 0) continue;
-      if (Update.write(buf, n) != n) {
+      uint32_t t = millis();
+      const int n = s->read(buf, want);           // まとめて読む（readBytes は1文字ずつ読む）
+      tRead += millis() - t;
+      if (n <= 0) { delay(1); continue; }
+      t = millis();
+      const size_t w = Update.write(buf, (size_t)n);
+      tWrite += millis() - t;
+      if (w != (size_t)n) {
         Update.end(true);
         c.http.end();
         LittleFS.remove(FW_FILE);
@@ -241,20 +253,26 @@ OtaUpdater::Result OtaUpdater::check(bool install, bool manual, Progress cb, uin
       if (pct / 5 != lastPct / 5) {               // 5% ごとに知らせる
         lastPct = pct;
         if (cb) cb("DOWNLOAD", pct);
-        if (pct % 20 == 0) Con.printf("[ota] %d%%\n", pct);
       }
     } else {
       if (!s || (!s->connected() && s->available() <= 0) || millis() - lastData > STALL_MS) {
         Update.end(true);
         c.http.end();
         LittleFS.remove(FW_FILE);
-        return fail(Result::DownloadError, "途中で切れました（" + String(got) + " / " + String(size) + " bytes）");
+        return fail(Result::DownloadError, "途中で切れました（" + String(got) + " / " + String(size) + " bytes, "
+                    + (s && s->connected() ? "20秒 受信なし" : "相手が切断") + "）");
       }
       delay(2);
     }
+    if (millis() - lastLog >= 3000) {             // 3秒ごとに進み具合（止まったときの切分け用）
+      lastLog = millis();
+      Con.printf("[ota] %ld / %ld bytes (%d%%)  受信 %lums 書込 %lums\n", (long)got, (long)size,
+                 (int)((int64_t)got * 100 / size), (unsigned long)tRead, (unsigned long)tWrite);
+    }
   }
   c.http.end();
-  Con.printf("[ota] 受信 %ld bytes（%lu 秒）\n", (long)got, (unsigned long)((millis() - t0) / 1000));
+  Con.printf("[ota] 受信 %ld bytes（%lu 秒。受信 %lums 書込 %lums）\n", (long)got, (unsigned long)((millis() - t0) / 1000),
+             (unsigned long)tRead, (unsigned long)tWrite);
 
   // ---- 4. MD5 を確かめて、書換え指示を書く ----
   if (cb) cb("VERIFY", 100);

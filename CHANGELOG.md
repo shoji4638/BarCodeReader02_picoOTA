@@ -10,6 +10,9 @@ MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参
 - 再起動の前に Wi-Fi を切断する（`WiFi.disconnect()`）。OTA 後の起動で最初の接続が `link lost while DHCP` で切れていた
   （AP に古い接続が残っていたためと考えられる）。リモート接続も先に閉じる
 - 更新後の起動で、書換え指示 `otacommand.bin`（中身はブートローダーが消し済み）もファイルごと消す
+- GitHub のプレリリース v1001-test から HTTPS で更新できることも確認（717KB を 24秒。github.com → release-assets のリダイレクトに追従）
+- 再起動前の切断を入れても、起動直後の最初の接続が `link lost while DHCP` になるのは変わらなかった（5秒後のやり直しでつながる）。
+  原因を絞るため、ログに CYW43 のリンク状態・リンクが張れてから切れるまでの時間・起動からの秒数を出す
 
 ## v1000 step8 — 2026-12-17（ブランチ ArduinoIDE）
 

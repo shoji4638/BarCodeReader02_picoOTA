@@ -5,6 +5,7 @@
 #include "ConOut.h"
 #include "AppConfig.h"
 #include <WiFi.h>
+#include <pico/cyw43_arch.h>   // cyw43_wifi_link_status（切れた理由の診断用）
 
 NetManager g_net;
 
@@ -245,7 +246,14 @@ void NetManager::update() {
     case NetState::WaitIp: {
       const uint8_t st = WiFi.status();
       if (st == WL_CONNECTED) onConnected();
-      else if (st != WL_DISCONNECTED) fail("link lost while DHCP");
+      else if (st != WL_DISCONNECTED) {
+        // 診断: CYW43 のリンク状態（0=DOWN, -1=FAIL, -2=NONET, -3=BADAUTH）、リンクが張れてから何 ms で切れたか、起動から何秒か
+        const int link = cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA);
+        char why[96];
+        snprintf(why, sizeof(why), "link lost while DHCP (link=%d, %lums after join, boot+%lus)",
+                 link, (unsigned long)(now - stateAt_), (unsigned long)(now / 1000));
+        fail(why);
+      }
       else if (now - stateAt_ >= DHCP_TIMEOUT_MS) { WiFi.disconnect(); fail("DHCP timeout"); }
       break;
     }

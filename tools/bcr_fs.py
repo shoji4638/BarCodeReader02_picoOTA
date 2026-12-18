@@ -65,6 +65,7 @@ class TcpPort:
             sys.exit(f"{host}:{port} につながりません（remote_enable=1 ですか？ Wi-Fi は？）: {e}")
         self.s.settimeout(0.1)
         self.pending = b""
+        self.closed = False
         print(f"[tcp] {host}:{port}")
         raw = read_until(self, [b"password: ", b"BUSY", b"LOCKED"], 5.0)
         if b"password: " not in raw:
@@ -87,6 +88,7 @@ class TcpPort:
         except OSError:
             return b""
         if not b:                              # 相手が切った
+            self.closed = True
             time.sleep(0.1)
         return b
 

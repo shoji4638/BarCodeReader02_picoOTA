@@ -49,6 +49,7 @@
 #include "ConOut.h"
 #include "RemoteConsole.h"
 #include "OtaUpdater.h"
+#include "Health.h"
 #include <WiFi.h>
 
 // ---- 状態遷移（仕様書 7.2）。ステップ2では Boot → LoadConfig → Ready を使う ----
@@ -177,7 +178,7 @@ static void applyConfig(uint8_t mask) {
 static void showInfoPage() {
   FSInfo fi{};
   const bool fsOk = g_cfg.fsReady() && LittleFS.info(fi);
-  const uint32_t up = millis() / 1000;
+  const uint32_t up = (uint32_t)Health::uptimeSec();
   String l[11];
   uint8_t n = 0;
   l[n++] = String("FW   v") + FW_VERSION + " " + FW_STAGE;
@@ -199,7 +200,8 @@ static void showInfoPage() {
   l[n++] = (fsOk ? "FS " + String((uint32_t)(fi.usedBytes / 1024)) + "/" + String((uint32_t)(fi.totalBytes / 1024)) + "K"
                  : String("FS NG"))
            + " Up " + String(up / 3600) + "h" + String(up / 60 % 60) + "m";
-  l[n++] = "Scan " + String(g_scanner.received()) + " drop " + String(g_scanner.dropped());
+  l[n++] = "Scan " + String(g_scanner.received()) + " drop " + String(g_scanner.dropped())
+           + "  Boot#" + String(Health::bootNo()) + " WDT" + String(Health::wdtCount());
   Ui::infoPage("INFO          SW2: back", l, n);
   g_pageAt = millis();
 }
@@ -271,7 +273,16 @@ static void demoStop() {
 }
 
 // ---- 本体側のコンソールコマンド（Console から呼ばれる） ---------------
+static void printStat(bool machine);
+
 static bool appCommand(const String &cmd, const String &args) {
+  if (cmd == "stat") { printStat(args == "raw"); return true; }
+  if (cmd == "wdt") {
+    if (args != "test yes") { Con.println(F("ウォッチドッグの試験（わざと固まって 8秒後に再起動）: wdt test yes")); return true; }
+    Con.println(F("わざと固まります。8秒後にウォッチドッグで再起動 → 起動時に「WDT in Console」と出れば正常"));
+    Con.flush();
+    while (true) { __asm__ volatile("nop"); }       // wdt_reset を呼ばない（volatile なので最適化で消えない）
+  }
   if (cmd == "ota") {
     if (args == "status") {
       Con.printf("本体 v%d  ota_enable=%d  url=%s\n", FW_VERSION, g_cfg.otaEnable() ? 1 : 0, g_cfg.otaUrl().c_str());
@@ -348,6 +359,7 @@ static bool appCommand(const String &cmd, const String &args) {
 
 static void rebootNow(const char *why) {
   Con.printf("reboot (%s)\n", why);
+  Health::markReboot(why);                         // 「自分で再起動した」印（次の起動で WDT と区別する）
   Ui::mainScreen();
   Ui::setResult(ResultKind::Info, "REBOOT...");
   g_leds.allOff();
@@ -546,10 +558,47 @@ static void runOta(bool install, bool manual) {
   g_readyPending = true;
 }
 
+// ---- 長時間運転の見張り（コンソール stat / stat raw）--------------------------
+// stat raw は1行の key=value（tools/longrun.py が読む）。ループの最大時間 loopwin は読むたびに 0 に戻る
+static void printStat(bool machine) {
+  const uint64_t up = Health::uptimeSec();
+  const char *bt = !g_bt.started() ? "off" : g_bt.state() == BtState::Connected ? "conn" : "wait";
+  if (machine) {
+    Con.printf("STAT up=%lu boot=%lu wdt=%lu heap=%lu heapmin=%lu loopmax=%lu loopwin=%lu "
+               "wifi=%s rssi=%d reconn=%u scan=%lu drop=%lu sent=%lu ok=%lu ng=%lu bt=%s remote=%d ver=%d\n",
+               (unsigned long)up, (unsigned long)Health::bootNo(), (unsigned long)Health::wdtCount(),
+               (unsigned long)Health::freeHeap(), (unsigned long)Health::minFreeHeap(),
+               (unsigned long)Health::loopMaxUs(), (unsigned long)Health::takeWindowMaxUs(),
+               NetManager::stateName(g_net.state()), g_net.rssi(), g_net.reconnects(),
+               (unsigned long)g_scanner.received(), (unsigned long)g_scanner.dropped(),
+               (unsigned long)g_sender.sent(), (unsigned long)g_sender.okCount(), (unsigned long)g_sender.ngCount(),
+               bt, RemoteConsole::peer().length() ? 1 : 0, FW_VERSION);
+    return;
+  }
+  Con.printf("起動 #%lu  動作 %s  前回の終わり方: %s\n", (unsigned long)Health::bootNo(),
+             Health::uptimeText(up).c_str(), Health::lastBoot().c_str());
+  Con.printf("WDT 累計 %lu 回（履歴: cat /bootlog.txt）\n", (unsigned long)Health::wdtCount());
+  Con.printf("メモリ 空き %lu bytes（最小 %lu）\n", (unsigned long)Health::freeHeap(), (unsigned long)Health::minFreeHeap());
+  Con.printf("loop 1回の最大 %lu us（OTA を除く。ウォッチドッグは %lu ms）\n", (unsigned long)Health::loopMaxUs(),
+             (unsigned long)WDT_TIMEOUT_MS);
+  Con.print(F("区間ごとの最大 [us]:"));
+  for (uint8_t i = 1; i < (uint8_t)Phase::Count; i++) {
+    const uint32_t v = Health::phaseMaxUs((Phase)i);
+    if (v) Con.printf(" %s=%lu", Health::phaseName((Phase)i), (unsigned long)v);
+  }
+  Con.println();
+  Con.printf("Wi-Fi %s  %d dBm  再接続 %u 回 / 読取 %lu（あふれ %lu）/ 送信 %lu ok %lu ng %lu / BT %s\n",
+             NetManager::stateName(g_net.state()), g_net.rssi(), g_net.reconnects(),
+             (unsigned long)g_scanner.received(), (unsigned long)g_scanner.dropped(),
+             (unsigned long)g_sender.sent(), (unsigned long)g_sender.okCount(), (unsigned long)g_sender.ngCount(), bt);
+}
+
 void setup() {
   Serial.begin(115200);
   const uint32_t t0 = millis();
   while (!Serial && millis() - t0 < 1500) { }   // USB シリアルを最大1.5秒だけ待つ（つながっていなくても起動する）
+  Health::captureAtBoot();                      // 前回の終わり方（ウォッチドッグか・どこで固まったか）を読む
+  rp2040.wdt_begin(WDT_TIMEOUT_MS);             // 起動処理の途中で固まっても再起動する
   printBanner();
 
   // ---- LED ----
@@ -571,6 +620,8 @@ void setup() {
 
   // ---- FS と設定（ステップ2） ----
   g_state = AppState::LoadConfig;
+  rp2040.wdt_reset();
+  Health::phase(Phase::SetupFs);
   Ui::bootStep("FS");
   switch (g_cfg.mountFs()) {
     case AppConfig::FsResult::Ok:        Ui::bootResult(ResultKind::Ok,   "OK");     break;
@@ -590,6 +641,18 @@ void setup() {
     default:                             Ui::bootResult(ResultKind::Ng,   "NG(def)"); break;
   }
   Ui::setBacklight(g_cfg.lcdBacklight());
+  // ---- 前回の終わり方（ステップ9）----
+  Health::logBoot();
+  Ui::bootStep("Last");
+  {
+    String t = Health::lastBoot();
+    const int p = t.indexOf(" (");
+    if (p > 0) t = t.substring(0, p);                 // 画面には "WDT in Net" などの短い形
+    t.replace("REBOOT ", "");
+    if (t.length() > 13) t = t.substring(0, 13);
+    Ui::bootResult(Health::lastWasWdt() ? ResultKind::Ng : ResultKind::Info, t.c_str());
+    if (Health::lastWasWdt()) g_leds.pulse(LedId::Error, 3000);
+  }
   Ui::bootStep("WiFi list");
   if (g_cfg.wifiCount()) Ui::bootResult(ResultKind::Ok, (String(g_cfg.wifiCount()) + " AP").c_str());
   else                   Ui::bootResult(ResultKind::Warn, "NONE");
@@ -597,6 +660,7 @@ void setup() {
   // ---- Wi-Fi（ステップ3）。最大 30秒待つ。つながらなくても先へ進み、裏でつなぎ直す ----
   rp2040.wdt_begin(WDT_TIMEOUT_MS);   // ここから先が止まったら再起動（join は最大5秒止まる）
   g_state = AppState::NetConnect;
+  Health::phase(Phase::SetupWifi);
   Ui::bootStep("WiFi");
   g_net.begin();
   if (g_net.state() == NetState::NoConfig) {
@@ -622,6 +686,7 @@ void setup() {
 
   // 以降のステップで実装する項目
   // ---- OTA（ステップ8）: 新しい版があれば入れて再起動 ----
+  Health::phase(Phase::SetupOta);
   Ui::bootStep("OTA");
   {
     const String done = g_ota.bootCleanup();
@@ -655,6 +720,7 @@ void setup() {
     }
   }
   // ---- Bluetooth キーボード（ステップ7） ----
+  Health::phase(Phase::SetupBt);
   Ui::bootStep("BT");
   if (g_cfg.btEnable()) {
     g_bt.begin();
@@ -679,13 +745,20 @@ void setup() {
 
 void loop() {
   rp2040.wdt_reset();
+  // Health::phase(X) … いまどの処理をしているかの印（固まったときに、どこで固まったかが分かる。Health.h）
+  Health::phase(Phase::Ui);
   g_leds.update();
+  Health::phase(Phase::Console);
   Console::poll();
+  Health::phase(Phase::Buttons);
   handleButtons();
 
   // ---- Wi-Fi ----
+  Health::phase(Phase::Net);
   g_net.update();
+  Health::phase(Phase::Remote);
   RemoteConsole::update();
+  Health::phase(Phase::Ui);
   updateWifiLed();
   {
     // 状態・RSSI が変わったとき、再接続待ちの残り秒数が変わったときに表示を更新
@@ -697,11 +770,13 @@ void loop() {
   if (g_net.rebootDue()) rebootNow("Wi-Fi 10分つながらない");
 
   // ---- バーコードリーダー ----
+  Health::phase(Phase::Scanner);
   g_scanner.update();
   String code;
   if (g_state == AppState::Ready && g_scanner.pop(code)) processScan(code);
 
   // ---- Bluetooth キーボード ----
+  Health::phase(Phase::Bt);
   g_bt.update();
   updateBtLed();
   if (g_bt.takeChanged() && !g_demo) {
@@ -711,6 +786,7 @@ void loop() {
   }
 
   // ---- サーバー送信（返信待ち） ----
+  Health::phase(Phase::Sender);
   g_sender.update();
   if (g_sender.done()) handleSendDone();
   if (g_readyPending && millis() - g_readyAt >= SET_RESULT_MS) {   // 設定コードの結果表示を戻す
@@ -721,9 +797,11 @@ void loop() {
   if (g_otaReq != OtaReq::None && g_state == AppState::Ready && !g_sender.busy()) {
     const bool install = (g_otaReq == OtaReq::Install);
     g_otaReq = OtaReq::None;
+    Health::phase(Phase::Ota);
     runOta(install, true);
   }
 
+  Health::phase(Phase::Ui);
   if (Ui::pageActive() && millis() - g_pageAt >= INFO_PAGE_MS) refreshMain();
 
   if (g_state == AppState::Ready && g_demo && !Ui::pageActive() && millis() - g_demoAt >= DEMO_INTERVAL_MS) {
@@ -731,4 +809,5 @@ void loop() {
     g_demoStep = (g_demoStep + 1) % DEMO_STEPS;
     demoShow(g_demoStep);
   }
+  Health::loopEnd();
 }

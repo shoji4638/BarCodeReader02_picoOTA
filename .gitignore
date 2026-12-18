@@ -9,3 +9,4 @@ BarCodeReader02/data/
 # 設定コードのシート（Wi-Fi のパスワード入りの QR を含むことがある）
 setting_codes*.pdf
 release/
+longrun_*.csv

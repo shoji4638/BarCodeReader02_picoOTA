@@ -29,6 +29,23 @@ Raspberry Pi Pico 2 W ＋ シリアルバーコードリーダー ＋ ILI9341 LC
 
 > MicroPython 版の `config.txt` / `ssid_list.txt` は引き継がれない（4.2 のコンソールで入れ直す）。
 
+## 2.9 開発ステップ9（ウォッチドッグ・連続運転試験）の確認方法
+
+1. **起動の記録**: 起動画面に `Last ... POWER ON`（電源を入れたとき）/ `console`（`reboot` のあと）が出る。
+   シリアルに `[health] 起動 #N  前回: …`。`cat /bootlog.txt` で履歴
+2. **ウォッチドッグの試験**: コンソールで `wdt test yes` → 8秒後に再起動 → 起動画面 `Last ... WDT in Console`（赤）、
+   シリアル `前回: WDT in Console (up …)`。`stat` で `WDT 累計 1 回`
+3. **見張り**: `stat` で動作時間・空きメモリ（最小）・loop の最大・区間ごとの最大を見る。loop の最大は数十 ms 以下が目安（ウォッチドッグは 8秒）
+4. **24時間の連続運転**（PC から記録する）
+   ```bash
+   python tools/longrun.py --host <本体のIP> --hours 24
+   ```
+   USB なら `python tools/longrun.py -p COM5 --hours 24`。読取りも模擬して送信系も試すなら `--scan-every 300`（5分ごと）。
+   ※ BT キーボードがつながっていると、模擬の読取りのたびに PC にキー入力が送られる。試験中は `set bt_enable 0` → `reboot`
+   にするか、PC 側の BT を切っておく。リモートを使うときは本体で `remote_enable=1` と `remote_password` を設定しておく（3.1）
+   - 終わるとまとめが出る: 再起動の回数と理由、空きメモリの最初・最後・最小、loop の最大、送信件数。記録は `longrun_<日時>.csv`
+   - 合格の目安: 再起動 0 回（WDT 0）、空きメモリが減り続けない、loop の最大が 1秒未満
+
 ## 3.0 開発ステップ8（OTA）の確認方法
 
 GitHub に Release を作る前に、**PC の簡易 HTTP サーバー**から更新できるかを確かめる（仕様書 11章）。
@@ -300,11 +317,13 @@ python bcr_fs.py --host 10.16.x.x put config.txt # Wi-Fi 越し（3.1 のリモ�
 | `BtKeyboard.{h,cpp}`, `KeyLayout.h` | Bluetooth キーボード（ブラウザの画面を開き直す）・JIS/US の打ち分け |
 | `Console.{h,cpp}` | 保守コンソール（1行ずつのコマンド・`put` でファイル受信。USB とリモートの両方から） |
 | `ConOut.{h,cpp}` | 出力先 `Con`（USB シリアル ＋ ログイン中のリモートへ同じ内容を出す） |
+| `Health.{h,cpp}` | 前回の終わり方（WDT か・どこで固まったか。scratch レジスタ）・loop の時間・空きメモリ・起動の履歴 |
 | `OtaUpdater.{h,cpp}`, `OtaJson.h` | OTA（version.json を読み、新しい版を firmware.bin に保存して MD5 を確認 → 再起動で書換え） |
 | `RemoteConsole.{h,cpp}` | Wi-Fi（TCP, 既定 2323）越しのコンソール。パスワード・1台だけ・止めない送信 |
 | `fs_sample/` | `/config.txt`・`/wifi.txt` のサンプル（`data/` にコピーして使う） |
 | `../tools/bcr_fs.py` | PC から FS へファイルを送る・コマンドを打つツール（USB シリアル / `--host` で Wi-Fi） |
 | `../tools/test_server.py` | 試験用サーバー（本番と同じ返信、異常系も再現） |
+| `../tools/longrun.py` | 連続運転試験（`stat raw` を一定間隔で CSV に記録、再起動の検出、まとめ） |
 | `../tools/make_release.py` | OTA 用の `.bin` と `version.json` を作る（GitHub Actions からも使う） |
 | `../.github/workflows/release.yml` | タグ `v<版>` の push でビルドして Release を作る |
 | `../tools/make_setting_codes.py` | 設定バーコード / Wi-Fi QR の印刷用シート（PDF）を作る |

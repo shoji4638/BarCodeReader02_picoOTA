@@ -3,6 +3,22 @@
 版数は `BarCodeReader02/Version.h` の `FW_VERSION`。新しいものを上に追加する。
 MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参照。
 
+## v1000 step9 — 2026-12-18（ブランチ ArduinoIDE）
+
+開発ステップ9：ウォッチドッグ・連続運転試験（仕様書 12.1）。
+
+- Health（新規）: **前回どう終わったか**をウォッチドッグの scratch レジスタ（WDT の再起動では消えない）で記録
+  - 動作中は ALIVE・今の処理の区間・起動からの秒数を書き、自分で再起動するときだけ CLEAN＋理由にする。
+    起動時に ALIVE が残っていれば WDT と判定し、**どの処理の途中で固まったか**（`WDT in Net` など）が分かる
+  - 起動画面に `Last` 行、`/bootlog.txt`（起動ごとに1行, 直近 30行）、`/health.txt`（起動回数・WDT 回数の累計）
+  - loop() の区間ごとの最大時間、loop 1回の最大（OTA を除く）、空きメモリ（最小）を記録
+- コンソール `stat`（人向け）/ `stat raw`（1行の key=value）/ `wdt test yes`（わざと固まって WDT を試す）
+- ウォッチドッグを setup() の最初から有効に（LCD・FS の初期化で固まっても再起動する）
+- 情報ページの最後の行に起動回数と WDT 回数。動作時間は 64bit（49.7日で戻らない）
+- tools/longrun.py（新規）: 連続運転試験。`stat raw` を一定間隔で CSV に記録、再起動の検出（前回の終わり方も）、
+  切断時のつなぎ直し、`--scan-every` で読取りの模擬、終わりにまとめ。模擬の本体で試験（再起動の検出・件数の合計）
+- tools/bcr_fs.py: TCP が切れたことを知らせる（longrun.py 用）
+
 ## v1000 step8 修正 — 2026-12-18（ブランチ ArduinoIDE）
 
 実機で OTA を試験（PC の HTTP サーバーから v1000 → v1001。717KB を 18秒、設定・Wi-Fi は残る）。その結果から:

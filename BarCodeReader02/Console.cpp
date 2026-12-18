@@ -66,6 +66,8 @@ void printHelp() {
     "  bl <10-100>            明るさを一時的に変更（保存は set lcd_backlight）\n"
     "  bt [test|unpair yes]   Bluetooth の状態 / 更新キーを1回送る / ペアリング消去\n"
     "  reboot                 再起動\n"
+    "  stat [raw]             長時間運転の見張り（起動回数・前回の終わり方・メモリ・ループ時間）\n"
+    "  wdt test yes           ウォッチドッグの試験（わざと固まって 8秒後に再起動）\n"
     "  scan <text>            リーダーで読んだときと同じ処理（scan だけなら受信件数）\n"
     "---- リモート（Wi-Fi の TCP） ----\n"
     "  remote                 状態（待受け・接続中の相手・ログイン回数）\n"

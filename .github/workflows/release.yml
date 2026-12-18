@@ -6,6 +6,7 @@
 #    → 各本体が次の起動時（または Set_OTA / コンソールの ota）に更新する
 #  ・Actions 画面から手で実行（workflow_dispatch）したときはビルドだけ（Release は作らない）。
 #    できたファイルは Artifacts からダウンロードできる
+#  ・- の入ったタグ（v1001-test など。手で作る試験用プレリリース）では動かない
 #  ・タグと Version.h の FW_VERSION が違うと止める（版数を上げ忘れると、本体が更新し続けるため）
 #  仕様書: docs/SPEC_Arduino_BarCodeReader02.md 11.2
 # ============================================================
@@ -13,7 +14,7 @@ name: release
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v*-*"]     # v1001 など。v1001-test のような試験用タグ（- 入り）では動かない
   workflow_dispatch:
 
 permissions:

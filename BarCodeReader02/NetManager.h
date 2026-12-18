@@ -13,8 +13,12 @@
 //  ・スキャンは非同期（scanNetworks(true)）。登録済み SSID の中で RSSI が最大の AP を選び、
 //    その BSSID を指定してつなぐ（同じ SSID の AP が複数あっても一番強いものにつながる）
 //  ・つないでいる間はスキャンしない（通信が途切れないように）。1秒ごとに状態、5秒ごとに RSSI を見る
-//  ・注意: arduino-pico の WiFi.beginNoBlock() も「参加（join）」の間は止まる（最大 JOIN_TIMEOUT_MS）。
-//    ウォッチドッグ 8秒より短くするため 5秒にしている。DHCP の待ちは止まらない
+//  ・WiFi.beginNoBlock() は「参加の依頼」を出した直後に戻る（実機ログと CYW43 ドライバで確認）。
+//    ドライバは依頼を出した時点で join_state を ACTIVE(=1) にし、arduino-pico は「1 なら接続済み」と
+//    みなすため。本当の認証・鍵交換はその後に進む。そのため WaitIp は「参加の完了 ＋ DHCP」を待つ状態。
+//    失敗は CYW43 のリンク状態で分かる: NONET（AP が見つからない）/ FAIL / BADAUTH（パスワード）
+//  ・NONET / FAIL は一時的なことが多い（起動直後に多い）ので、同じ AP を 1秒おいて最大 JOIN_RETRIES 回やり直す。
+//    BADAUTH はやり直さず次の候補へ
 //  ・10分つながらなければ rebootDue() が true になる（.ino が再起動する）
 // ============================================================
 #pragma once
@@ -24,7 +28,9 @@ enum class NetState : uint8_t { NoConfig, Scanning, Joining, WaitIp, Connected, 
 
 class NetManager {
 public:
-  static constexpr uint32_t JOIN_TIMEOUT_MS   = 5000;    // join の上限（この間は止まる）
+  static constexpr uint32_t JOIN_TIMEOUT_MS   = 5000;    // arduino-pico の join の上限（実際はすぐ戻る。上の説明）
+  static constexpr uint8_t  JOIN_RETRIES      = 2;       // 同じ AP をやり直す回数（NONET / FAIL のとき）
+  static constexpr uint32_t REJOIN_DELAY_MS   = 1000;    // やり直すまでの間
   static constexpr uint32_t DHCP_TIMEOUT_MS   = 10000;   // IP をもらうまでの上限
   static constexpr uint32_t SCAN_TIMEOUT_MS   = 8000;
   static constexpr uint32_t CHECK_MS          = 1000;    // 接続状態を見る間隔
@@ -77,12 +83,15 @@ private:
   bool      everConnected_ = false;
   bool      changed_ = true;
   bool      scanPrint_ = false;      // 次のスキャン結果を表示する
+  uint8_t   tries_ = 0;              // 今の候補をやり直した回数
+  bool      rejoinPending_ = false;  // true: Joining の中で REJOIN_DELAY_MS 待ってから参加し直す
   String    lastError_;
 
   void setState(NetState s);
   void startScan();
   void handleScanDone(int n);
   void tryNextCandidate();
+  void joinCurrent();                // 今の候補に参加の依頼を出す
   void fail(const String &why);      // 今の候補を諦めて次へ（無ければ Backoff）
   void scheduleBackoff();
   void onConnected();

@@ -407,14 +407,19 @@ stateDiagram-v2
 |---|---|---|
 | NO CONFIG | `/wifi.txt` が空 | AP を登録すると SCANNING |
 | SCANNING | 非同期スキャン（`scanNetworks(true)`, 上限 8秒） | 登録済み SSID ごとに RSSI 最大の BSSID を候補にし、強い順に JOINING |
-| JOINING | `beginNoBlock(ssid, pass, bssid)`。**join の間は最大 5秒止まる**（arduino-pico の仕様。ウォッチドッグ 8秒より短くしている） | リンクあり → WAIT IP / 失敗 → 次の候補 |
-| WAIT IP | DHCP 待ち（止まらない, 上限 10秒） | CONNECTED / 失敗 → 次の候補 |
+| JOINING | `beginNoBlock(ssid, pass, bssid)` で参加を依頼（すぐ戻る。下の注） | 依頼できた → WAIT IP / 失敗 → 次の候補 |
+| WAIT IP | 参加の完了（認証・鍵交換）＋ DHCP を待つ（止まらない, 上限 10秒） | CONNECTED / NONET・FAIL → 1秒後に同じ AP をやり直す（2回まで）/ それでも駄目・BADAUTH → 次の候補 |
 | CONNECTED | 1秒ごとに状態、5秒ごとに RSSI | 切断 → RETRY WAIT |
 | RETRY WAIT | 候補が尽きた / 切断。5 → 10 → 30 → 60秒 待つ | SCANNING |
 
 - 同じ SSID の AP が複数あるときは、BSSID を指定して一番強い AP につなぐ
 - スキャンで見えない SSID（ステルス AP）は、見える候補が1つも無いときだけ BSSID なしで試す
 - 暗号化なしの AP（パスワード空）はパスワード nullptr で参加する
+- 注（2026-12-18 実機ログと CYW43 ドライバで確認）: CYW43 ドライバは参加を依頼した時点で join_state を ACTIVE(=1) にし、
+  認証・リンク・鍵交換のイベントがそろうとビットが立ち、全部そろうとまた 1 に戻す。arduino-pico は「1 なら接続済み」と
+  みなすので、`beginNoBlock` は**依頼の直後に戻る**（止まらない）。参加の成否は後から CYW43 のリンク状態
+  （NONET=AP が見つからない / FAIL / BADAUTH=パスワード）で分かるので、WAIT IP でそれを見て理由を表示する。
+  起動直後は NONET / FAIL になりやすく（原因は CYW43 側。5秒後のやり直しではつながっていた）、同じ AP を 1秒おいてやり直す
 - DHCP のホスト名は `bcr02-<工程コード>`（ルーターの一覧で見分ける）
 - 起動時は最大 30秒、または候補を一巡するまで待つ。つながらなくても運用画面へ進み、裏でつなぎ直す
 - `/wifi.txt` が変わったら（`wifi add` / `put wifi.txt`）すぐスキャンからやり直す

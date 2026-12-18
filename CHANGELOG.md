@@ -13,6 +13,11 @@ MicroPython 版（〜Ver.901）の履歴は git log（main ブランチ）を参
 - GitHub のプレリリース v1001-test から HTTPS で更新できることも確認（717KB を 24秒。github.com → release-assets のリダイレクトに追従）
 - 再起動前の切断を入れても、起動直後の最初の接続が `link lost while DHCP` になるのは変わらなかった（5秒後のやり直しでつながる）。
   原因を絞るため、ログに CYW43 のリンク状態・リンクが張れてから切れるまでの時間・起動からの秒数を出す
+- 診断ログ（link=-1 FAIL を 3.1秒後 / link=-2 NONET を 0.6秒後）と CYW43 ドライバのソースから原因が分かった:
+  `beginNoBlock` は参加を「依頼」した直後に戻る（ドライバが依頼の時点で join_state=1 にし、arduino-pico は 1 を接続済みとみなす）。
+  つまり「DHCP 中にリンクが切れた」のではなく、**参加そのものが失敗していた**（AP が見つからない / 失敗）
+  - WAIT IP の失敗理由を正しく表示: `AP not found (NONET)` / `join failed (FAIL)` / `auth failed (password?)`
+  - NONET / FAIL のときは、同じ AP を 1秒おいて 2回までやり直す（5秒待って全体をスキャンし直す前に）。BADAUTH はやり直さない
 
 ## v1000 step8 — 2026-12-17（ブランチ ArduinoIDE）
 

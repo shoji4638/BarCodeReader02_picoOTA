@@ -174,6 +174,12 @@ void NetManager::tryNextCandidate() {
     scheduleBackoff();
     return;
   }
+  tries_ = 0;
+  rejoinPending_ = false;
+  joinCurrent();
+}
+
+void NetManager::joinCurrent() {
   const Candidate &c = cand_[candPos_];
   const WifiEntry &e = g_cfg.wifi(c.cfgIndex);
   ssid_ = e.ssid;
@@ -235,7 +241,12 @@ void NetManager::update() {
     }
 
     case NetState::Joining: {
-      // beginNoBlock から戻った時点で join は終わっている（成功ならリンクあり）
+      if (rejoinPending_) {                         // 同じ AP をやり直す前の待ち
+        if (now - stateAt_ >= REJOIN_DELAY_MS) { rejoinPending_ = false; joinCurrent(); }
+        break;
+      }
+      // beginNoBlock は依頼を出してすぐ戻る。失敗が即わかったときだけここで落ちる。
+      // それ以外は WaitIp で「参加の完了 ＋ DHCP」を待つ
       const uint8_t st = WiFi.status();
       if (st == WL_CONNECTED) { onConnected(); break; }
       if (st == WL_DISCONNECTED) { setState(NetState::WaitIp); break; }   // リンクあり・IP 待ち
@@ -247,12 +258,25 @@ void NetManager::update() {
       const uint8_t st = WiFi.status();
       if (st == WL_CONNECTED) onConnected();
       else if (st != WL_DISCONNECTED) {
-        // 診断: CYW43 のリンク状態（0=DOWN, -1=FAIL, -2=NONET, -3=BADAUTH）、リンクが張れてから何 ms で切れたか、起動から何秒か
+        // 参加に失敗した（DHCP の前）。CYW43 のリンク状態で理由を分ける
         const int link = cyw43_wifi_link_status(&cyw43_state, CYW43_ITF_STA);
-        char why[96];
-        snprintf(why, sizeof(why), "link lost while DHCP (link=%d, %lums after join, boot+%lus)",
-                 link, (unsigned long)(now - stateAt_), (unsigned long)(now / 1000));
-        fail(why);
+        const char *why = link == CYW43_LINK_NONET   ? "AP not found (NONET)"
+                        : link == CYW43_LINK_BADAUTH ? "auth failed (password?)"
+                        : link == CYW43_LINK_FAIL    ? "join failed (FAIL)"
+                        : link == CYW43_LINK_DOWN    ? "link down"
+                                                     : "join failed";
+        char msg[96];
+        snprintf(msg, sizeof(msg), "%s, %lums after join request, boot+%lus", why,
+                 (unsigned long)(now - stateAt_), (unsigned long)(now / 1000));
+        if (link != CYW43_LINK_BADAUTH && tries_ < JOIN_RETRIES) {
+          tries_++;
+          Con.printf("[net] %s: %s → 1秒後にもう一度 (%u/%u)\n", ssid_.c_str(), msg, tries_, JOIN_RETRIES);
+          WiFi.disconnect();
+          rejoinPending_ = true;
+          setState(NetState::Joining);
+          break;
+        }
+        fail(msg);
       }
       else if (now - stateAt_ >= DHCP_TIMEOUT_MS) { WiFi.disconnect(); fail("DHCP timeout"); }
       break;
